@@ -570,15 +570,16 @@ def build_checklist(acc_to_code):
         if not key:
             continue
         # Moi HD la mot nhom dong (dong khong co so HD thuoc HD phia tren); moi KTV co ten trong nhom tinh 1 HD
-        groups = []
-        for r in rows:
+        groups, cur = {}, None
+        for i, r in enumerate(rows):
             vals = [str(v).strip() for v in r.values() if v is not None]
             if not vals:
                 continue
-            if not groups or any(HD_RE.match(v.upper()) for v in vals[:4]):
-                groups.append("")
-            groups[-1] += " " + " ".join(vals).upper()
-        for text in groups:
+            hd = next((v.upper() for v in vals[:4] if HD_RE.match(v.upper())), None)
+            if hd or cur is None:
+                cur = hd or i
+            groups[cur] = groups.get(cur, "") + " " + " ".join(vals).upper()
+        for text in groups.values():
             for code in {acc_to_code[a] for a in accs if re.search(r"(?<![A-Z0-9.])" + re.escape(a) + r"(?![A-Z0-9])", text)}:
                 res.setdefault(code, {}).setdefault(key, 0)
                 res[code][key] += 1
