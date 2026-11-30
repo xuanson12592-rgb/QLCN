@@ -327,12 +327,15 @@ def run(dry_run=False):
         fchat.bring_to_front()
         last_reload = time.time()
         dry_seen = set()
+        # Ngay sau khi mo/tai lai trang, tin cu hien lai co the thieu vach ngay -> chi tin canh bao co vach "Today"
+        just_loaded = True
         while True:
             try:
                 if time.time() - last_reload > RELOAD_MINUTES * 60:
                     fchat.reload(wait_until="domcontentloaded")
                     fchat.wait_for_timeout(5000)
                     last_reload = time.time()
+                    just_loaded = True
                 if os.path.getmtime(KTV_FILE) != ktv_mtime:
                     ktv_map, ktv_mtime = load_ktv(), os.path.getmtime(KTV_FILE)
                     log(f"Da nap lai ktv.csv ({len(ktv_map)} KTV)")
@@ -347,7 +350,7 @@ def run(dry_run=False):
                 for a, k in zip(alerts, alert_keys(alerts)):
                     if k in state["seen"] or k in dry_seen:
                         continue
-                    if not is_fresh(a):
+                    if not is_fresh(a) or (just_loaded and a.get("day") != "today"):
                         state["seen"][k] = datetime.now().isoformat(timespec="seconds")
                         save_state(state)
                         log(f"Bo qua canh bao cu ({a.get('day') or '?'} {a.get('time') or '?'}): {a['title']} — {len(a['items'])} HD")
@@ -386,6 +389,8 @@ def run(dry_run=False):
                         state["seen"][k] = datetime.now().isoformat(timespec="seconds")
                         save_state(state)
                     fchat.bring_to_front()
+                if alerts:
+                    just_loaded = False
             except Exception as e:
                 log(f"[LOI] {e}")
                 if "has been closed" in str(e):
