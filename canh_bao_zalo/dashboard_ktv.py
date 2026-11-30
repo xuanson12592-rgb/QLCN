@@ -369,6 +369,12 @@ _SLOTS = [("06:00", "08:00"), ("08:00", "10:00"), ("10:00", "12:00"), ("12:00", 
           ("15:30", "17:30"), ("17:30", "19:30"), ("19:30", "21:30"), ("21:30", "23:30")]
 _ALLDAY = ("08:00", "17:30")
 # cot khung gio cua bang chi tiet Ton giam sat -> (loai ca, khung gio hen)
+# Cac danh sach "da phan cong" tren Ton giam sat: (nhan, Type, Net, Box, Vat, Log, Camera, Reason).
+# Dong dau la tong TK + BT; cac dong sau la tac vu khac hien tren lich (khong gom thu hoi thiet bi).
+TON_LISTS = [(None, "3", 0, 0, 0, 0, 0, 55), ("Camera TK", "1", 1, 0, 0, 0, 1, 6), ("Camera BT", "2", 0, 1, 0, 0, 1, 6),
+             ("Camera SME TK", "1", 1, 0, 0, 0, 2, 6), ("Camera SME BT", "2", 0, 1, 0, 0, 2, 6),
+             ("CSCĐ", "2", 0, 0, 0, 1, 0, 6), ("Wifi marketing", "5", 1, 0, 0, 0, 0, 6),
+             ("Cắt CĐĐ", "5", 0, 0, 1, 0, 0, 6), ("Sự cố", "2", 0, 0, 1, 0, 0, 7)]
 TON_SLOTS = {"TIMEZONETKNEW19": ("TK", _ALLDAY), "TIMEZONEBTALLDAYVAT": ("BT Vật lý", _ALLDAY),
              "TIMEZONEBTALLDAYLOG": ("BT Logic", _ALLDAY)}
 for _i, _s in enumerate(_SLOTS):
@@ -406,20 +412,25 @@ def fetch_ton_raw():
         filt = json.loads(urllib.parse.parse_qs(main.request.post_data or "")["dataJson"][0])
         tail_ids = ("Number_Contract", "DateSearch")
         sub = summary[0]["SubParentDescVN"].replace("Vùng", "Vung")
-        # Type 3 = trien khai + bao tri, Status 1 = tong ca phan cong chinh, Reason 55 = cot "Tong"
-        detail = [{"id": k, "value": [v], "namepar": "@" + k} for k, v in [
-            ("Type", "3"), ("Status", "1"), ("SmallSubParentDesc", sub), ("SmallPartner", None),
-            ("SmallBlock", None), ("SmallEmployee", None), ("Net", 0), ("Box", 0), ("Vat", 0),
-            ("Log", 0), ("Camera", 0), ("Reason", 55)]]
-        data = [f for f in filt if f["id"] not in tail_ids] + detail + [f for f in filt if f["id"] in tail_ids]
-        res = fr.evaluate("""([url, d]) => new Promise(ok => $.ajax({
-            url: url, data: {dataJson: JSON.stringify(d)}, type: 'POST',
-            beforeSend: x => x.setRequestHeader('XSRF-TOKEN', $('input:hidden[name="__RequestVerificationToken"]').val()),
-            success: ok, error: x => ok({Status: false, http: x.status})}))""", [TON_DETAIL_API, data])
-        if not res or not res.get("Status"):
-            raise RuntimeError(f"chi tiết Tồn giám sát lỗi (HTTP {(res or {}).get('http')})")
-        rows = res.get("Data") or []
-        return json.loads(rows) if isinstance(rows, str) else rows
+        rows, seen = [], set()
+        for label, typ, net, box, vat, log_, cam, reason in TON_LISTS:
+            detail = [{"id": k, "value": [v], "namepar": "@" + k} for k, v in [
+                ("Type", typ), ("Status", "1"), ("SmallSubParentDesc", sub), ("SmallPartner", None),
+                ("SmallBlock", None), ("SmallEmployee", None), ("Net", net), ("Box", box), ("Vat", vat),
+                ("Log", log_), ("Camera", cam), ("Reason", reason)]]
+            data = [f for f in filt if f["id"] not in tail_ids] + detail + [f for f in filt if f["id"] in tail_ids]
+            res = fr.evaluate("""([url, d]) => new Promise(ok => $.ajax({
+                url: url, data: {dataJson: JSON.stringify(d)}, type: 'POST',
+                beforeSend: x => x.setRequestHeader('XSRF-TOKEN', $('input:hidden[name="__RequestVerificationToken"]').val()),
+                success: ok, error: x => ok({Status: false, http: x.status})}))""", [TON_DETAIL_API, data])
+            if not res or not res.get("Status"):
+                raise RuntimeError(f"chi tiết Tồn giám sát lỗi (HTTP {(res or {}).get('http')})")
+            part = res.get("Data") or []
+            part = (json.loads(part) or []) if isinstance(part, str) else part
+            new = [r for r in part if (r.get("OBJID"), r.get("Employee")) not in seen]
+            seen.update((r.get("OBJID"), r.get("Employee")) for r in new)
+            rows += [dict(r, _kind=label) for r in new] if label else new
+        return rows
 
 
 def ton_item(r, now):
@@ -427,6 +438,7 @@ def ton_item(r, now):
     if key:
         kind, slot = TON_SLOTS[key]
         hd = str(r[key])
+        kind = r.get("_kind") or kind
     else:
         kind, slot, hd = {1: "TK", 2: "BT"}.get(r.get("COLOR"), ""), None, str(r.get("TIMEZONENA") or "")
     try:
