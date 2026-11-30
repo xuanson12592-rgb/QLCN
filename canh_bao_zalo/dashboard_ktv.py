@@ -569,6 +569,8 @@ def fetch_cll_raw(day):
                 rows = json.loads(res) if isinstance(res, str) else res
             except ValueError:
                 raise RuntimeError(f"báo cáo checklist lặp trả về: {str(res)[:80]}")
+            if rows is None:
+                rows = []
             if not isinstance(rows, list):
                 raise RuntimeError(f"báo cáo checklist lặp trả về: {str(rows)[:80]}")
             out[typ] = rows
