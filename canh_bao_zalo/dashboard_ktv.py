@@ -4,7 +4,8 @@ Nguon du lieu:
 - ho.mypt.vn (qua Chrome bot, cong CDP 9333): danh sach nhan vien + diem danh thang hien tai.
 - inside.fpt.net > Ton giam sat (ton ca; du phong: Downloads/bao_cao_chi_tiet_ton__YYYY-MM-DD.xlsx),
 - Thu muc Downloads: lich truc*.xls(x),
-  Chi so do*.xlsx / bao cao SOC*.xlsx (checklist >= 24h, checklist lap).
+  Chi so do*.xlsx / bao cao SOC*.xlsx (checklist >= 24h).
+  inside.fpt.net > Bao cao > Bao tri (checklist lap lan 2 / lan 3 trong thang).
 Chi tieu KPI doc tu kpi.json (tu tao neu chua co).
 """
 import csv, datetime, glob, gzip, json, math, os, re, sys, unicodedata, urllib.parse, urllib.request
@@ -523,6 +524,94 @@ SHIFT_DAY = {"CA1": 1, "CA2": 1, "CA3": 1, "S": 0.5, "C": 0.5, "T": 0.5}
 DONE_STATUS = {"da xu ly dang theo doi"}
 
 
+CLL_CACHE = os.path.join(BASE, "cll_cache.json")
+CLL_API = "/report/MaintanFinish/RepeatSameCause/Views/PageDetail?handler=LoadRepeatSameCauseDetail"
+
+
+def fetch_cll_raw(day):
+    """{2: [...], 3: [...]}: chi tiet checklist lap lan 2 / lan 3 tu dau thang, tu inside.fpt.net > Bao cao > Bao tri
+    > 'Checklist lap cung nguyen nhan trong 30 ngay'."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        ctx = p.chromium.connect_over_cdp(CDP_URL).contexts[0]
+        left = next((f for pg in ctx.pages for f in pg.frames if "left.asp" in f.url.lower()), None)
+        if left is None:
+            raise RuntimeError("chưa đăng nhập inside.fpt.net trong Chrome bot")
+        pg = left.page
+        left.locator("a[onclick*='partner.fpt.net/report/mainpages']").first.dispatch_event("click")
+        pg.wait_for_timeout(4000)
+        for _ in range(30):
+            fr = next((f for f in pg.frames if "report/mainpages" in f.url.lower()), None)
+            if fr and fr.locator("#GS_cbbAreas option").count() and fr.locator("input[name=__RequestVerificationToken]").count():
+                break
+            pg.wait_for_timeout(1000)
+        else:
+            raise RuntimeError("không mở được trang Báo cáo")
+        area, loc = fr.evaluate("[$('#GS_cbbAreas option').first().val(), $('#GS_cbbRegion option').first().val()]")
+        base = {
+            "SubParentDesc": area, "Location": loc, "BranchCode": "", "Partner": "", "District": "", "Block": "",
+            "Employee": "", "CheckListCenter": "1", "FromDateDw": day.strftime("01/%m/%Y"), "SUPPORTONLINE": "2",
+            "StatusDw": "0", "CheckListDw": "2", "ToDateDw": day.strftime("%d/%m/%Y 23:59:59"),
+            "CL_CheckListpartner": "1", "InitStatus": "", "FNDw": "", "UrgentDw": "", "Employment": "1",
+            "CusTypeSI": "", "IsInfDw": "", "IsVipDw": "", "LoyaltySelect": "", "LOCALTYPE": "", "ViewBytimeDw": "3",
+            "Contract": "", "SSOURCECL": "", "ReportSelect": "5", "ReportSelect_Punctually": "0", "CREATEBY": "1",
+            "SUBPARENTDESCDETAIL": area, "PARTNERDETAIL": "", "Reason": "",
+        }
+        out = {}
+        for typ in (2, 3):
+            res = fr.evaluate("""([url, d]) => new Promise(ok => $.ajax({
+                url: url, data: {dataJson: JSON.stringify(d)}, type: 'POST',
+                beforeSend: x => x.setRequestHeader('XSRF-TOKEN', $('input:hidden[name="__RequestVerificationToken"]').val()),
+                success: ok, error: x => ok('HTTP ' + x.status)}))""", [CLL_API, dict(base, TYPE=str(typ))])
+            try:
+                rows = json.loads(res) if isinstance(res, str) else res
+            except ValueError:
+                raise RuntimeError(f"báo cáo checklist lặp trả về: {str(res)[:80]}")
+            if rows in ("", "no_data_found", None):
+                rows = []
+            if not isinstance(rows, list):
+                raise RuntimeError(f"báo cáo checklist lặp trả về: {str(rows)[:80]}")
+            out[typ] = rows
+        return out
+
+
+def get_cll(acc_to_code):
+    """({ma_nv: {"lap2": n, "lap3": n}}, meta, warn): so checklist lap lan 2 / lan 3 trong thang cua tung KTV."""
+    today = datetime.date.today()
+    cache, warn = {}, None
+    if os.path.exists(CLL_CACHE):
+        try:
+            with open(CLL_CACHE, encoding="utf-8") as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {}
+    try:
+        raw = fetch_cll_raw(today)
+        counts = {}
+        for typ, rows in raw.items():
+            for r in rows:
+                acc = str(r.get("ACCOUNTEMP") or "").strip().upper()
+                code = acc_to_code.get(acc) or acc_to_code.get(acc.split(".")[-1])
+                if code:
+                    d = counts.setdefault(code, {"lap2": 0, "lap3": 0, "hd2": [], "hd3": []})
+                    d[f"lap{typ}"] += 1
+                    d[f"hd{typ}"].append(str(r.get("CONTRACT") or ""))
+        cache = {"month": today.strftime("%m/%Y"), "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
+                 "counts": counts}
+        tmp = CLL_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(tmp, CLL_CACHE)
+    except Exception as e:
+        log(f"[LOI] checklist lap: {e}")
+        if cache.get("month") != today.strftime("%m/%Y"):
+            return {}, None, f"Không lấy được checklist lặp từ inside.fpt.net ({e})."
+        warn = f"Không lấy được checklist lặp mới từ inside.fpt.net ({e}). Đang dùng số liệu lúc {cache.get('fetched_at')}."
+    meta = {"file": "inside.fpt.net · Báo cáo bảo trì · Checklist lặp cùng nguyên nhân trong 30 ngày",
+            "date": cache["fetched_at"], "range": f"01/{cache['month']} đến nay"}
+    return cache["counts"], meta, warn
+
+
 def build_ton(acc_to_code):
     files = ton_files()
     trend, current, meta = {}, {}, None
@@ -648,6 +737,7 @@ def build_data():
     if live is not None and not newer_file:
         ton, ton_meta = live, live_meta
     chk, chk_meta = build_checklist(acc_to_code)
+    cll, cll_meta, cll_warn = get_cll(acc_to_code)
     lt, lt_warn = get_lichtruc()
     pbi, pbi_warn = get_pbi(kpi["doi_truong"])
     plan, plan_meta = build_plan(codes, today.year, today.month, lt)
@@ -676,7 +766,8 @@ def build_data():
         lst = ton.get(code, [])
         late = sum(1 for x in lst if x["late"])
         c24 = chk.get(code, {}).get("c24", 0)
-        lap = chk.get(code, {}).get("lap", 0)
+        lap2 = cll.get(code, {}).get("lap2", 0)
+        lap3 = cll.get(code, {}).get("lap3", 0)
         t = a.get(today.day)
         pr = (pbi or {}).get("rows", {}).get(code)
         checks = []
@@ -692,14 +783,19 @@ def build_data():
             {"name": "Tồn ca", "val": len(lst), "target": f"≤ {kpi['ton_ca_max']}", "ok": len(lst) <= kpi["ton_ca_max"]},
             {"name": "Quá hẹn", "val": late, "target": f"≤ {kpi['qua_hen_max']}", "ok": late <= kpi["qua_hen_max"]},
             {"name": "Checklist ≥24h", "val": c24, "target": f"≤ {kpi['checklist24_max']}", "ok": c24 <= kpi["checklist24_max"]},
-            {"name": "Checklist lặp", "val": lap, "target": f"≤ {kpi['checklist_lap_max']}", "ok": lap <= kpi["checklist_lap_max"]},
+            {"name": "CL lặp lần 2", "val": lap2, "target": f"≤ {kpi['checklist_lap_max']}", "ok": lap2 <= kpi["checklist_lap_max"],
+             "tip": ", ".join(cll.get(code, {}).get("hd2", []))},
+            {"name": "CL lặp lần 3", "val": lap3, "target": f"≤ {kpi['checklist_lap_max']}", "ok": lap3 <= kpi["checklist_lap_max"],
+             "tip": ", ".join(cll.get(code, {}).get("hd3", []))},
         ]
         mapped = bool(e.get("acc"))
         for c in ops[2:4]:
             if not (ton_meta and mapped):
                 c["val"], c["ok"] = "-", None
-        for c in ops[4:6]:
-            if not (chk_meta and mapped):
+        if not (chk_meta and mapped):
+            ops[4]["val"], ops[4]["ok"] = "-", None
+        for c in ops[5:7]:
+            if not (cll_meta and mapped):
                 c["val"], c["ok"] = "-", None
         pl = plan.get(code)
         if pl:
@@ -726,14 +822,14 @@ def build_data():
             "code": code, "name": k["name"], "phone": k["phone"], "acc": e.get("acc", ""), "job": e.get("job", ""),
             "block": next((c["block"] for c in a.values() if c.get("block")), ""),
             "today": {"st": cal[today.day]["st"], "time": (t or {}).get("time") or "", "plan": cal[today.day]["plan"]},
-            "cong": cong, "ontime_pct": ontime_pct, "ton": lst, "late": late, "c24": c24, "lap": lap,
+            "cong": cong, "ontime_pct": ontime_pct, "ton": lst, "late": late, "c24": c24, "lap2": lap2, "lap3": lap3,
             "checks": checks, "score": sum(1 for c in checks if c["ok"] is True), "cal": cal, "ops": ops,
             "pbi": {"total": (pr or {}).get("measure.total_score_csatlan2"), "rank": (pr or {}).get("measure.xep_loai_csatlan2"),
                     "level": (pr or {}).get("Sum(Dim_captain.level)"), "au": (pr or {}).get("measure.AU"),
                     "tk": (pr or {}).get("measure.Slg_Triển_khai"), "bt": (pr or {}).get("measure.Slg BT")} if pr else None,
             "trend": [trend[d].get(code, 0) for d in trend],
         })
-    warns = [w for w in [mypt_warn, lt_warn, pbi_warn] if w]
+    warns = [w for w in [mypt_warn, lt_warn, pbi_warn, cll_warn] if w]
     if pbi:
         miss = [k["name"] for k in ktv if k["code"] not in pbi["rows"]]
         if miss:
@@ -747,7 +843,7 @@ def build_data():
     return {
         "generated": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"), "today": today.day, "month": today.month,
         "year": today.year, "days": days_in_month, "kpi": {k: v for k, v in kpi.items() if k != "pbi_key"}, "people": people, "trend_dates": list(trend),
-        "ton_meta": ton_meta, "chk_meta": chk_meta, "plan_meta": plan_meta, "mypt_at": mypt.get("fetched_at"), "warns": warns,
+        "ton_meta": ton_meta, "chk_meta": chk_meta, "cll_meta": cll_meta, "plan_meta": plan_meta, "mypt_at": mypt.get("fetched_at"), "warns": warns,
         "pbi_at": (pbi or {}).get("fetched_at"), "kpi_defs": [[n, op, t, k] for n, _, op, t, k in KPI_DEFS],
     }
 

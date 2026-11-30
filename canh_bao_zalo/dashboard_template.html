@@ -113,7 +113,7 @@ function renderKpi(){
     : k === "tonTK" ? tonN(p, true) : k === "tonBT" ? tonN(p, false)
     : k === "total" ? (p.pbi ? p.pbi.total ?? -1 : -1) : k === "rank" ? (p.pbi ? "LMSO".indexOf(p.pbi.rank) : -2)
     : num((k[0] === "o" ? p.ops : p.checks)[+k.slice(1)].val);
-  const cell = c => `<td class="n ${c.ok === null ? "" : c.ok ? "ok" : "bad"}" title="${c.ok === null ? "Chưa có dữ liệu" : ""}">${esc(c.val)}</td>`;
+  const cell = c => `<td class="n ${c.ok === null ? "" : c.ok ? "ok" : "bad"}" title="${c.ok === null ? "Chưa có dữ liệu" : esc(c.tip || "")}">${esc(c.val)}</td>`;
   const rows = [...P].sort((a,b) => { const x = val(a,sortKey), y = val(b,sortKey); if (x === null || y === null) return (x === null) - (y === null); return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
   $("#p-kpi").innerHTML = `<table><thead><tr>${cols.map(([h,k]) => `<th class="n" data-k="${k||""}">${h}</th>`).join("")}</tr></thead><tbody>${
     rows.map((p,i) => `<tr><td class="n">${i+1}</td>
@@ -202,12 +202,13 @@ $("#p-cfg").innerHTML = `<div class="card"><h3 style="margin-top:0">KPI sức kh
   <tr><td>Tồn ca tối đa</td><td>${K.ton_ca_max} HĐ</td></tr>
   <tr><td>Quá hẹn xanh tối đa</td><td>${K.qua_hen_max}</td></tr>
   <tr><td>Checklist ≥ 24h tối đa</td><td>${K.checklist24_max}</td></tr>
-  <tr><td>Checklist lặp tối đa</td><td>${K.checklist_lap_max}</td></tr></tbody></table>
+  <tr><td>Checklist lặp lần 2 / lần 3 tối đa (trong tháng)</td><td>${K.checklist_lap_max}</td></tr></tbody></table>
   <h3>Nguồn dữ liệu</h3><table><tbody>
   <tr><td>KPI sức khỏe</td><td>Power BI "Sức khỏe chi nhánh" (ho.mypt.vn) — lấy lúc ${esc(D.pbi_at || "chưa có")}</td></tr>
   <tr><td>Nhân viên, điểm danh</td><td>ho.mypt.vn — lấy lúc ${esc(D.mypt_at || "chưa có")}</td></tr>
   <tr><td>Tồn ca</td><td>${D.ton_meta ? esc(D.ton_meta.file) : "chưa có"} · xu hướng từ ${D.trend_dates.length} báo cáo (${esc(D.trend_dates.join(", "))})</td></tr>
-  <tr><td>Checklist ≥ 24h / lặp</td><td>${D.chk_meta ? esc(D.chk_meta.file) + " (" + esc(D.chk_meta.date) + ")" : "chưa có"}</td></tr>
+  <tr><td>Checklist ≥ 24h</td><td>${D.chk_meta ? esc(D.chk_meta.file) + " (" + esc(D.chk_meta.date) + ")" : "chưa có"}</td></tr>
+  <tr><td>Checklist lặp lần 2 / lần 3</td><td>${D.cll_meta ? esc(D.cll_meta.file) + " — " + esc(D.cll_meta.range) + ", lấy lúc " + esc(D.cll_meta.date) : "chưa có"}</td></tr>
   <tr><td>Lịch trực</td><td>${D.plan_meta ? esc(D.plan_meta.file) : "chưa có"}</td></tr></tbody></table></div>`;
 
 function showTab(t){
