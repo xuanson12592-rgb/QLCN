@@ -80,7 +80,9 @@ const fullKpi = P.filter(p => p.score === maxScore).length;
 $("#cards").innerHTML = [
   [P.length, "KTV theo dõi"],
   [`${working}/${P.length}`, `Đã điểm danh hôm nay (${off} nghỉ)`],
-  [totTon, `Tổng tồn ca · Triển khai ${cnt(allTon, true)} · Bảo trì ${cnt(allTon, false)}`],
+  [totTon, "Tổng tồn ca" + (D.ton_meta ? ` (${D.ton_meta.date})` : "")],
+  [cnt(allTon, true), "Tồn triển khai"],
+  [cnt(allTon, false), "Tồn bảo trì"],
   [`<span class="${totLate ? "bad" : "ok"}">${totLate}</span>`, "HĐ quá hẹn xanh"],
   [`${fullKpi}/${P.length}`, `KTV đạt đủ ${maxScore} KPI`],
   [["O","S","M","L"].map(r => `${r}:${P.filter(p => p.pbi && p.pbi.rank === r).length}`).join(" "), "Xếp loại OSML"],
@@ -101,11 +103,13 @@ function renderKpi(){
     ["#", null], ["KTV", "name"], ["Hôm nay", "todaySt"],
     ...P[0].checks.map((c,i) => [`${c.name}<br><span class="muted">${esc(c.target)}</span>`, "c"+i]),
     ["Tổng điểm", "total"], ["Xếp loại", "rank"], ["Đạt KPI", "score"],
+    ["Tồn<br>triển khai", "tonTK"], ["Tồn<br>bảo trì", "tonBT"],
     ...P[0].ops.map((c,i) => [`${c.name}<br><span class="muted">${esc(c.target)}</span>`, "o"+i]),
     ["Xu hướng tồn", null],
   ];
   const num = v => { const n = typeof v === "string" ? parseFloat(v) : v; return Number.isFinite(n) ? n : null; };
   const val = (p,k) => k === "name" ? p.name : k === "todaySt" ? p.today.st : k === "score" ? p.score
+    : k === "tonTK" ? cnt(p.ton, true) : k === "tonBT" ? cnt(p.ton, false)
     : k === "total" ? (p.pbi ? p.pbi.total ?? -1 : -1) : k === "rank" ? (p.pbi ? "LMSO".indexOf(p.pbi.rank) : -2)
     : num((k[0] === "o" ? p.ops : p.checks)[+k.slice(1)].val);
   const cell = c => `<td class="n ${c.ok === null ? "" : c.ok ? "ok" : "bad"}" title="${c.ok === null ? "Chưa có dữ liệu" : ""}">${esc(c.val)}</td>`;
@@ -118,6 +122,7 @@ function renderKpi(){
       <td class="n"><b>${p.pbi && p.pbi.total != null ? p.pbi.total.toFixed(2) : "-"}</b></td>
       <td class="n"><span class="pill rk-${esc(p.pbi ? p.pbi.rank : "")}">${esc(p.pbi ? p.pbi.rank || "-" : "-")}</span></td>
       <td class="n"><span class="score" style="${scoreColor(p.score)}">${p.score}/${maxScore}</span></td>
+      <td class="n"><b>${cnt(p.ton, true)}</b></td><td class="n"><b>${cnt(p.ton, false)}</b></td>
       ${p.ops.map(cell).join("")}
       <td class="n">${spark(p.trend)}</td></tr>`).join("")
   }</tbody></table><p class="muted">Bấm tiêu đề cột để sắp xếp. Xanh = đạt, đỏ = chưa đạt, trống = chưa có dữ liệu. 7 KPI, Tổng điểm, Xếp loại lấy từ Power BI "Sức khỏe chi nhánh" (đội trưởng ${esc(D.kpi.doi_truong)}, lấy lúc ${esc(D.pbi_at || "-")}). Các cột sau "Đạt KPI" là chỉ số vận hành: ngày công theo điểm danh ho.mypt.vn so với lịch trực, tồn ca và checklist theo file báo cáo.</p>`;
