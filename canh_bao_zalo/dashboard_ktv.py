@@ -556,6 +556,9 @@ def build_ton(acc_to_code):
     return current, trend, meta
 
 
+HD_RE = re.compile(r"^(?=[A-Z]*\d)[A-Z]{2}[A-Z0-9]{6,8}(\(\d+\))?$")
+
+
 def build_checklist(acc_to_code):
     f = latest(["Chi so do*.xlsx", "Chi số đo*.xlsx", "báo cáo SOC*.xlsx", "bao cao SOC*.xlsx"])
     res = {}
@@ -566,13 +569,19 @@ def build_checklist(acc_to_code):
         key = "c24" if "24h" in sheet else "lap" if "lặp" in sheet.lower() or "lap" in norm(sheet) else None
         if not key:
             continue
+        # Moi HD la mot nhom dong (dong khong co so HD thuoc HD phia tren); moi KTV co ten trong nhom tinh 1 HD
+        groups = []
         for r in rows:
-            text = " ".join(str(v) for v in r.values() if v is not None).upper()
-            for a in accs:
-                if re.search(r"(?<![A-Z0-9.])" + re.escape(a) + r"(?![A-Z0-9])", text):
-                    res.setdefault(acc_to_code[a], {}).setdefault(key, 0)
-                    res[acc_to_code[a]][key] += 1
-                    break
+            vals = [str(v).strip() for v in r.values() if v is not None]
+            if not vals:
+                continue
+            if not groups or any(HD_RE.match(v.upper()) for v in vals[:4]):
+                groups.append("")
+            groups[-1] += " " + " ".join(vals).upper()
+        for text in groups:
+            for code in {acc_to_code[a] for a in accs if re.search(r"(?<![A-Z0-9.])" + re.escape(a) + r"(?![A-Z0-9])", text)}:
+                res.setdefault(code, {}).setdefault(key, 0)
+                res[code][key] += 1
     mt = datetime.datetime.fromtimestamp(os.path.getmtime(f))
     return res, {"file": os.path.basename(f), "date": mt.strftime("%d/%m/%Y")}
 

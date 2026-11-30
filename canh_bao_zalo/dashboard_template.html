@@ -70,14 +70,17 @@ $("#warns").innerHTML = D.warns.map(w => `<div class="warn">${esc(w)}</div>`).jo
 
 const working = P.filter(p => ["full","part"].includes(p.today.st)).length;
 const off = P.filter(p => p.today.st === "off").length;
-const totTon = P.reduce((s,p) => s + p.ton.length, 0);
+const isTK = x => /^(tk|tri[eể]n khai|camera( sme)? tk|wifi)/i.test(x.type || "");
+const cnt = (arr, tk) => arr.filter(x => isTK(x) === tk).length;
+const allTon = P.flatMap(p => p.ton);
+const totTon = allTon.length;
 const totLate = P.reduce((s,p) => s + p.late, 0);
 const maxScore = P[0] ? P[0].checks.length : 0;
 const fullKpi = P.filter(p => p.score === maxScore).length;
 $("#cards").innerHTML = [
   [P.length, "KTV theo dõi"],
   [`${working}/${P.length}`, `Đã điểm danh hôm nay (${off} nghỉ)`],
-  [totTon, "Tổng tồn ca" + (D.ton_meta ? ` (${D.ton_meta.date})` : "")],
+  [totTon, `Tổng tồn ca · Triển khai ${cnt(allTon, true)} · Bảo trì ${cnt(allTon, false)}`],
   [`<span class="${totLate ? "bad" : "ok"}">${totLate}</span>`, "HĐ quá hẹn xanh"],
   [`${fullKpi}/${P.length}`, `KTV đạt đủ ${maxScore} KPI`],
   [["O","S","M","L"].map(r => `${r}:${P.filter(p => p.pbi && p.pbi.rank === r).length}`).join(" "), "Xếp loại OSML"],
@@ -142,6 +145,20 @@ sortDir = -1; renderKpi();
 })();
 
 // ---- Ton ca ----
+function renderTonSum(){
+  const dk = x => x.xanh_ts ? x.xanh_ts.slice(0, 10) : "";
+  const days = [...new Set(allTon.map(dk))].sort((a,b) => (a === "") - (b === "") || a.localeCompare(b));
+  const lab = d => d ? d.slice(8, 10) + "/" + d.slice(5, 7) : "Chưa hẹn";
+  const c2 = (arr, cls) => [true, false].map(tk => { const n = cnt(arr, tk); return `<td class="n ${cls}">${n || ""}</td>`; }).join("");
+  const today = D.ton_meta ? D.ton_meta.date : "";
+  const list = [...P].sort((a,b) => b.ton.length - a.ton.length);
+  $("#tonSum").innerHTML = `<table><thead><tr><th rowspan="2">KTV</th>${
+    days.map(d => `<th class="n" colspan="2">${lab(d)}${d === today ? " (hôm nay)" : ""}</th>`).join("")}<th class="n" colspan="3">Tổng</th></tr><tr>${
+    days.map(() => `<th class="n">TK</th><th class="n">BT</th>`).join("")}<th class="n">TK</th><th class="n">BT</th><th class="n">Cộng</th></tr></thead><tbody>${
+    list.map(p => `<tr><td><b>${esc(p.name)}</b></td>${days.map(d => c2(p.ton.filter(x => dk(x) === d), d && d < today ? "bad" : "")).join("")}${c2(p.ton, "")}<td class="n"><b>${p.ton.length}</b></td></tr>`).join("")
+    }<tr><td><b>Tổng</b></td>${days.map(d => c2(allTon.filter(x => dk(x) === d), "")).join("")}${c2(allTon, "")}<td class="n"><b>${totTon}</b></td></tr></tbody></table>
+    <p class="muted">Số ca tồn theo ngày hẹn. TK = triển khai (gồm camera triển khai), BT = bảo trì (gồm tác vụ khác). Cột ngày trước hôm nay (chữ đỏ) là ca đã quá ngày hẹn.</p>`;
+}
 function renderTon(){
   const f = $("#tonKtv") ? $("#tonKtv").value : "";
   const onlyLate = $("#tonLate") ? $("#tonLate").checked : false;
@@ -151,7 +168,7 @@ function renderTon(){
     const rows = p.ton.filter(x => (!onlyLate || x.late) && (!q || (x.hd + " " + x.kh).toLowerCase().includes(q)));
     if ((onlyLate || q) && !rows.length) return "";
     return `<div class="ktv-box"><h3><span>${esc(p.name)} <span class="muted">${esc(p.acc)}</span></span>
-      <span>${p.ton.length} HĐ · <span class="${p.late ? "bad" : "ok"}">${p.late} quá hẹn</span></span></h3>
+      <span>${p.ton.length} HĐ (TK ${cnt(p.ton, true)} · BT ${cnt(p.ton, false)}) · <span class="${p.late ? "bad" : "ok"}">${p.late} quá hẹn</span></span></h3>
       ${rows.length ? `<table><thead><tr><th>Số HĐ</th><th>Khách hàng</th><th>Tình trạng</th><th>Loại</th><th>Hẹn xanh</th><th>Hẹn đỏ</th><th>Ghi chú</th></tr></thead><tbody>${
         rows.map(x => `<tr class="${x.late ? "late" : ""}"><td><b>${esc(x.hd)}</b></td><td>${esc(x.kh)}</td><td>${esc(x.status)}</td><td>${esc(x.type)}</td>
           <td class="${x.late ? "bad" : ""}">${esc(x.xanh)}${x.late ? " ⚠" : ""}</td><td class="${x.red ? "bad" : ""}">${esc(x.do)}</td><td class="muted">${esc(x.note)}</td></tr>`).join("")
@@ -163,8 +180,9 @@ $("#p-ton").innerHTML = `<div class="toolbar">
   <select id="tonKtv"><option value="">Tất cả 16 KTV</option>${P.map(p => `<option value="${p.code}">${esc(p.name)}</option>`).join("")}</select>
   <label><input type="checkbox" id="tonLate"> Chỉ HĐ quá hẹn</label>
   <input id="tonQ" placeholder="Tìm số HĐ / tên KH">
-  <span class="muted">${D.ton_meta ? `Nguồn: ${esc(D.ton_meta.file)} (xuất lúc ${esc(D.ton_meta.exported)}). Quá hẹn = hẹn xanh trước thời điểm xuất báo cáo.` : ""}</span></div><div id="tonList"></div>`;
+  <span class="muted">${D.ton_meta ? `Nguồn: ${esc(D.ton_meta.file)} (xuất lúc ${esc(D.ton_meta.exported)}). Quá hẹn = hẹn xanh trước thời điểm xuất báo cáo.` : ""}</span></div><div id="tonSum" style="overflow-x:auto;margin-bottom:14px"></div><div id="tonList"></div>`;
 ["tonKtv","tonLate","tonQ"].forEach(id => $("#"+id).addEventListener("input", renderTon));
+renderTonSum();
 renderTon();
 
 // ---- Config ----
