@@ -70,7 +70,7 @@ $("#warns").innerHTML = D.warns.map(w => `<div class="warn">${esc(w)}</div>`).jo
 
 const working = P.filter(p => ["full","part"].includes(p.today.st)).length;
 const off = P.filter(p => p.today.st === "off").length;
-const isTK = x => /^(tk|tri[eể]n khai|camera( sme)? tk|wifi)/i.test(x.type || "");
+const isTK = x => /^(tk|tri[eể]n khai|camera( sme)? tk)/i.test(x.type || "");
 const cnt = (arr, tk) => arr.filter(x => isTK(x) === tk).length;
 const allTon = P.flatMap(p => p.ton);
 const totTon = allTon.length;
