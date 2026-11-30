@@ -563,12 +563,12 @@ def fetch_cll_raw(day):
                 url: url, data: {dataJson: JSON.stringify(d)}, type: 'POST',
                 beforeSend: x => x.setRequestHeader('XSRF-TOKEN', $('input:hidden[name="__RequestVerificationToken"]').val()),
                 success: ok, error: x => ok('HTTP ' + x.status)}))""", [CLL_API, dict(base, TYPE=str(typ))])
+            if res is None or (isinstance(res, str) and res.strip().strip('"') in ("", "no_data_found")):
+                res = []
             try:
                 rows = json.loads(res) if isinstance(res, str) else res
             except ValueError:
                 raise RuntimeError(f"báo cáo checklist lặp trả về: {str(res)[:80]}")
-            if rows in ("", "no_data_found", None):
-                rows = []
             if not isinstance(rows, list):
                 raise RuntimeError(f"báo cáo checklist lặp trả về: {str(rows)[:80]}")
             out[typ] = rows
