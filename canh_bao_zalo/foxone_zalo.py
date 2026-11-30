@@ -42,7 +42,8 @@ MAX_RETRY = int(os.environ.get("MAX_RETRY", "5"))
 MAX_AGE_MIN = int(os.environ.get("MAX_AGE_MIN", "20"))
 
 HEADER_RE = re.compile(r"C[ẢA]NH\s*B[ÁA]O[^\n]*TR[ỄE]\s*H[ẸE]N[^\n]*", re.I)
-SECTION_RE = re.compile(r"^\s*(Tri[ểe]n\s*khai|B[ảa]o\s*tr[ìi])\b", re.I)
+# Nhom: "Triển khai", "Bảo trì" hoac bat ky dong "<Ten nhom> (N HĐ)" (vd "Gsafe (1 HĐ)")
+SECTION_RE = re.compile(r"^\s*(Tri[ểe]n\s*khai|B[ảa]o\s*tr[ìi]|[^:•()\n]+?(?=\s*\(\s*\d+\s*H[ĐD]\s*\)\s*$))", re.I)
 ITEM_RE = re.compile(r"H[ĐD]\s*:\s*([A-Z0-9]+)\s*[—–-]+\s*KTV\s*:\s*(.+?)\s*(?:\d{1,2}:\d{2})?\s*$", re.I)
 DONG_VIEN = [
     "Làm đúng hẹn hôm nay là giữ được niềm tin của khách cho cả đội. Cần hỗ trợ gì em cứ báo anh.",
