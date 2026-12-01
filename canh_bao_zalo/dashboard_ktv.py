@@ -287,9 +287,11 @@ def get_pbi(captain):
                 raise RuntimeError(f"không có dòng nào cho đội trưởng {captain}")
             why = (f"Đến hết ngày {hold:02d}/{today.month:02d}" if today.day <= hold
                    else f"Power BI chưa có KPI tháng {today.month}/{today.year}")
-            return ({"rows": rows, "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
-                     "month": prev.month, "year": prev.year, "captain": captain},
-                    f"{why}: đang hiện KPI tháng {prev.month}/{prev.year}.")
+            data = {"rows": rows, "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
+                    "month": prev.month, "year": prev.year, "captain": captain}
+            with open(PBI_CACHE, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            return data, f"{why}: đang hiện KPI tháng {prev.month}/{prev.year}."
         data = {"rows": rows, "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
                 "month": today.month, "year": today.year, "captain": captain}
         with open(PBI_CACHE, "w", encoding="utf-8") as f:
@@ -300,8 +302,11 @@ def get_pbi(captain):
         if os.path.exists(PBI_CACHE):
             with open(PBI_CACHE, encoding="utf-8") as f:
                 data = json.load(f)
-            if (data.get("month"), data.get("year"), data.get("captain")) == (today.month, today.year, captain):
-                return data, f"Không lấy được KPI Power BI mới ({e}). Đang dùng số lúc {data.get('fetched_at')}."
+            prev = today.replace(day=1) - datetime.timedelta(days=1)
+            if data.get("captain") == captain and (data.get("month"), data.get("year")) in (
+                    (today.month, today.year), (prev.month, prev.year)):
+                return data, (f"Không lấy được KPI Power BI mới ({e}). "
+                              f"Đang dùng KPI tháng {data['month']}/{data['year']} lúc {data.get('fetched_at')}.")
         return None, f"Không lấy được KPI từ Power BI Sức khỏe chi nhánh ({e})."
 
 
