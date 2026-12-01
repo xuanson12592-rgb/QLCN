@@ -29,6 +29,7 @@ DEFAULT_KPI = {
     "checklist24_max": 0,
     "checklist_lap_max": 0,
     "doi_truong": "Lê Đình Lâm",
+    "kpi_thang_truoc_den_ngay": 5,
 }
 
 # Bang KPI "BÁO CÁO CHỈ SỐ SỨC KHỎE | CHI TIẾT NHÂN VIÊN" (Power BI Sức khỏe chi nhánh tren ho.mypt.vn)
@@ -276,16 +277,19 @@ def fetch_pbi_raw(captain, year, month):
 def get_pbi(captain):
     today = datetime.date.today()
     try:
-        rows = fetch_pbi_raw(captain, today.year, today.month)
+        # dau thang so thang moi chua co / chua on dinh: hien KPI thang truoc den het ngay `hold`
+        hold = int(load_kpi().get("kpi_thang_truoc_den_ngay") or 0)
+        rows = fetch_pbi_raw(captain, today.year, today.month) if today.day > hold else None
         if not rows:
-            # dau thang Power BI chua co so thang moi: tam hien KPI thang truoc
             prev = today.replace(day=1) - datetime.timedelta(days=1)
             rows = fetch_pbi_raw(captain, prev.year, prev.month)
             if not rows:
                 raise RuntimeError(f"không có dòng nào cho đội trưởng {captain}")
+            why = (f"Đến hết ngày {hold:02d}/{today.month:02d}" if today.day <= hold
+                   else f"Power BI chưa có KPI tháng {today.month}/{today.year}")
             return ({"rows": rows, "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
                      "month": prev.month, "year": prev.year, "captain": captain},
-                    f"Power BI chưa có KPI tháng {today.month}/{today.year}. Đang hiện KPI tháng {prev.month}/{prev.year}.")
+                    f"{why}: đang hiện KPI tháng {prev.month}/{prev.year}.")
         data = {"rows": rows, "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
                 "month": today.month, "year": today.year, "captain": captain}
         with open(PBI_CACHE, "w", encoding="utf-8") as f:
