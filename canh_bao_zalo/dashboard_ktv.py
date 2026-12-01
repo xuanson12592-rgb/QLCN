@@ -278,7 +278,14 @@ def get_pbi(captain):
     try:
         rows = fetch_pbi_raw(captain, today.year, today.month)
         if not rows:
-            raise RuntimeError(f"không có dòng nào cho đội trưởng {captain}")
+            # dau thang Power BI chua co so thang moi: tam hien KPI thang truoc
+            prev = today.replace(day=1) - datetime.timedelta(days=1)
+            rows = fetch_pbi_raw(captain, prev.year, prev.month)
+            if not rows:
+                raise RuntimeError(f"không có dòng nào cho đội trưởng {captain}")
+            return ({"rows": rows, "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
+                     "month": prev.month, "year": prev.year, "captain": captain},
+                    f"Power BI chưa có KPI tháng {today.month}/{today.year}. Đang hiện KPI tháng {prev.month}/{prev.year}.")
         data = {"rows": rows, "fetched_at": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
                 "month": today.month, "year": today.year, "captain": captain}
         with open(PBI_CACHE, "w", encoding="utf-8") as f:
