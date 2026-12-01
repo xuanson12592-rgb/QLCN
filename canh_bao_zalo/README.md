@@ -15,6 +15,7 @@ Dùng Chrome có sẵn trên máy (không cần `playwright install`).
 
 ## Chạy
 - `chay_canh_bao.bat` — chạy liên tục, tự khởi động lại nếu lỗi.
+- `giam_sat_bot.vbs` — tác vụ hẹn giờ `CanhBaoZalo_GiamSat` chạy 5 phút/lần, mở lại `chay_canh_bao.bat` nếu bot không còn chạy.
 - Lần đầu: script mở cửa sổ Chrome riêng (profile `zalo_profile/`, cổng 9333) → đăng nhập chat.fpt.com và quét QR Zalo. Không đóng cửa sổ này.
 - `python foxone_zalo.py --dry-run` — chỉ ghi log, không gửi.
 - `python foxone_zalo.py --test-send <SĐT> "nội dung"` — gửi thử 1 tin.
