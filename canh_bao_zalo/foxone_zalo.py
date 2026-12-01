@@ -20,6 +20,7 @@ import json
 import os
 import random
 import re
+import socket
 import sys
 import time
 import unicodedata
@@ -197,6 +198,7 @@ def build_messages(alert, ktv_map):
 # ---------------------------------------------------------------- Playwright
 
 CDP_PORT = int(os.environ.get("CDP_PORT", "9333"))
+LOCK_PORT = int(os.environ.get("LOCK_PORT", "9334"))
 CHROME_PATHS = [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
                 r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
                 os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
@@ -323,6 +325,15 @@ def zalo_send(page, phone, message, zalo_name=""):
 
 def run(dry_run=False):
     from playwright.sync_api import sync_playwright
+    # Chi cho 1 ban bot chay: ban thu hai se gui trung canh bao
+    lock = socket.socket()
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        lock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        lock.bind(("127.0.0.1", LOCK_PORT))
+    except OSError:
+        log("Bot da chay o tien trinh khac, thoat.")
+        sys.exit(3)
     ktv_map, ktv_mtime = load_ktv(), os.path.getmtime(KTV_FILE)
     state = load_state()
     with sync_playwright() as p:
