@@ -273,18 +273,24 @@ def read_foxone_text(page):
     }""")
 
 
-def zalo_send(page, phone, message):
+def zalo_send(page, phone, message, zalo_name=""):
+    """Tim theo ten Zalo (cot ten_zalo trong ktv.csv) neu co, khong thi tim theo SDT."""
     page.bring_to_front()
     search = page.locator("#contact-search-input")
     search.click()
     search.fill("")
-    search.type(phone, delay=40)
-    # Muc "Tim ban qua so dien thoai" hien SDT -> bam vao de mo khung chat
-    result = page.get_by_text(phone, exact=True).last
+    search.type(zalo_name or phone, delay=40)
+    if zalo_name:
+        # Ket qua tim kiem hien dung ten Zalo (nam duoi o tim kiem) -> bam vao de mo khung chat
+        result = page.get_by_text(zalo_name, exact=True).first
+    else:
+        # Muc "Tim ban qua so dien thoai" hien SDT -> bam vao de mo khung chat
+        result = page.get_by_text(phone, exact=True).last
     try:
         result.wait_for(state="visible", timeout=8000)
     except Exception:
-        raise RuntimeError(f"Khong tim thay tai khoan Zalo cua SDT {phone}")
+        page.keyboard.press("Escape")
+        raise RuntimeError(f"Khong tim thay tai khoan Zalo cua {zalo_name or 'SDT ' + phone}")
     result.click()
     box = page.locator("#richInput")
     try:
@@ -370,7 +376,7 @@ def run(dry_run=False):
                         if rk in sent or fails.get(rk, 0) >= MAX_RETRY:
                             continue
                         try:
-                            zalo_send(zalo, phone, text)
+                            zalo_send(zalo, phone, text, (row.get("ten_zalo") or "").strip())
                             sent[rk] = datetime.now().isoformat(timespec="seconds")
                             log(f"  [OK] Da gui {row['ho_ten']} ({phone})")
                         except Exception as e:
