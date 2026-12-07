@@ -772,7 +772,7 @@ def get_thuhoi():
         for (a, b), rows in zip(spans, raw):
             accs, partner = parse_thuhoi(rows)
             months.append({"label": a.strftime("%m/%Y"), "range": f"{a:%d/%m/%Y} – {b:%d/%m/%Y}", "accs": accs, "partner": partner})
-        cache = {"day": str(today), "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
+        cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
         tmp = TH_CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False)
