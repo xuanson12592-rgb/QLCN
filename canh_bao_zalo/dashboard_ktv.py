@@ -6,6 +6,7 @@ Nguon du lieu:
 - Thu muc Downloads: lich truc*.xls(x),
   Chi so do*.xlsx / bao cao SOC*.xlsx (checklist >= 24h).
   inside.fpt.net > Bao cao > Bao tri (checklist lap lan 2 / lan 3 trong thang).
+- fox-erp.fpt.net > Quan ly vat tu thu hoi > Bao cao chung > TIN/PNC (thu hoi thiet bi thang truoc + thang nay, 1 lan/ngay).
 Chi tieu KPI doc tu kpi.json (tu tao neu chua co).
 """
 import csv, datetime, glob, gzip, json, math, os, re, sys, unicodedata, urllib.parse, urllib.request
@@ -629,6 +630,161 @@ def get_cll(acc_to_code):
             "date": cache["fetched_at"], "range": f"01/{cache['month']} đến nay"}
     return cache["counts"], meta, warn
 
+TH_CACHE = os.path.join(BASE, "thuhoi_cache.json")
+TH_URL = "https://fox-erp.fpt.net/resource/recall/general-report"
+TH_FILTER = [("Vùng", "06.Khánh Hòa"), ("Tỉnh", "Khánh Hòa"), ("Đối tác", "Phuong Nam KHA-01"), ("Quản lý KPI", "Có")]
+TH_TABLE = """() => [...document.querySelectorAll('table')].filter(t => t.getBoundingClientRect().width > 0)
+    .flatMap(t => [...t.rows].map(r => [...r.cells].map(c => c.innerText.trim().replace(/\\s+/g, ' '))))"""
+
+
+def fetch_thuhoi_raw(ranges):
+    """[[dong bang], ...] cho tung khoang (tu, den): fox-erp.fpt.net > Quan ly vat tu thu hoi > Bao cao chung > tab TIN/PNC.
+    Trang la Blazor Server (khong co API) nen phai thao tac tren giao dien."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        ctx = p.chromium.connect_over_cdp(CDP_URL).contexts[0]
+        pg = ctx.new_page()
+        try:
+            pg.goto(TH_URL, wait_until="domcontentloaded", timeout=60000)
+
+            def field(label):
+                return pg.locator(".rz-form-field", has=pg.locator("label", has_text=label)).first
+
+            try:
+                field("Vùng").wait_for(state="visible", timeout=30000)
+            except Exception:
+                raise RuntimeError("chưa đăng nhập fox-erp.fpt.net trong Chrome bot")
+            pg.wait_for_timeout(3000)
+
+            def is_open(pid):
+                return pg.evaluate("id => { const e = document.getElementById('popup-' + id); return !!e && e.getBoundingClientRect().width > 0; }", pid)
+
+            def toggle(d, pid, want):
+                for _ in range(4):
+                    if is_open(pid) == want:
+                        return
+                    d.locator(".rz-dropdown-trigger").first.click()
+                    pg.wait_for_timeout(1500)
+                raise RuntimeError("không mở/đóng được ô lọc báo cáo thu hồi")
+
+            def pick(label, text):
+                d = field(label).locator(".rz-dropdown").first
+                pid = d.get_attribute("id")
+                toggle(d, pid, True)
+                pop = pg.locator("#popup-" + pid)
+                idx = pop.evaluate("(e, t) => [...e.querySelectorAll('li')].findIndex(l => l.innerText.normalize('NFC').trim() === t)", text)
+                if idx < 0:
+                    raise RuntimeError(f"ô lọc {label} không có lựa chọn {text}")
+                pop.locator("li").nth(idx).click()
+                pg.wait_for_timeout(1500)
+                if is_open(pid):
+                    toggle(d, pid, False)
+                for _ in range(10):
+                    got = unicodedata.normalize("NFC", d.inner_text()).strip()
+                    if got == text:
+                        return
+                    pg.wait_for_timeout(500)
+                raise RuntimeError(f"không chọn được {label} = {text} (đang là '{got}')")
+
+            def tab(name):
+                pg.locator(".rz-tabview-nav li").filter(has_text=name).first.click()
+                pg.wait_for_timeout(3000)
+
+            for label, text in TH_FILTER:
+                pick(label, text)
+            out = []
+            for d1, d2 in ranges:
+                for label, val in (("Từ ngày", d1), ("Đến ngày", d2)):
+                    inp = field(label).locator("input.rz-inputtext").first
+                    inp.click()
+                    inp.fill(val)
+                    pg.keyboard.press("Tab")
+                    pg.wait_for_timeout(1500)
+                    if inp.input_value() != val:
+                        raise RuntimeError(f"không đặt được {label} = {val}")
+                tab("Báo cáo chung")  # doi tab de xoa bang cua lan truoc
+                tab("TIN/PNC")
+                pg.get_by_role("button", name="Xem danh sách").click()
+                rows = []
+                for i in range(90):
+                    pg.wait_for_timeout(1000)
+                    rows = pg.evaluate(TH_TABLE)
+                    # bang trong ("No records") hien ngay khi doi tab, chi tin sau 30 giay
+                    if any(len(r) == 9 and r[0].startswith("06.") for r in rows) or (i >= 30 and any("No records" in " ".join(r) for r in rows)):
+                        break
+                else:
+                    raise RuntimeError("báo cáo thu hồi không trả kết quả")
+                for _ in range(5):
+                    n = pg.evaluate("""() => { let n = 0; document.querySelectorAll('tr .rz-row-toggler').forEach(e => {
+                        if (e.getBoundingClientRect().width > 0 && /right/.test(e.className)) { e.click(); n++; } }); return n; }""")
+                    if not n:
+                        break
+                    last = -1
+                    for _ in range(30):
+                        pg.wait_for_timeout(1500)
+                        cur = len(pg.evaluate(TH_TABLE))
+                        if cur == last:
+                            break
+                        last = cur
+                out.append(pg.evaluate(TH_TABLE))
+            return out
+        finally:
+            pg.close()
+
+
+def parse_thuhoi(rows):
+    """({ACCOUNT: {tong, da, chua, ktc}}, tong doi tac). Da thu hoi = da TH chua nhap kho + da nhap kho."""
+    def num(c):
+        m = re.match(r"\d+", c.replace(".", ""))
+        return int(m.group()) if m else 0
+    accs, partner = {}, None
+    for r in rows:
+        if len(r) != 9 or not re.search(r"\d|^-$", r[8]):
+            continue
+        d = {"tong": num(r[8]), "da": num(r[6]) + num(r[7]), "chua": num(r[3]), "ktc": num(r[5])}
+        if r[1]:
+            accs[r[1].upper()] = d
+        elif not r[0].startswith("06."):
+            partner = d
+    if rows and accs and partner and sum(a["tong"] for a in accs.values()) != partner["tong"]:
+        raise RuntimeError("bảng thu hồi chưa tải đủ các dòng nhân viên")
+    return accs, partner
+
+
+def get_thuhoi():
+    """(cache, warn): so thu hoi thiet bi thang truoc va thang nay theo account; moi ngay lay 1 lan tu 7h."""
+    now = datetime.datetime.now()
+    today = now.date()
+    cache, warn = {}, None
+    if os.path.exists(TH_CACHE):
+        try:
+            with open(TH_CACHE, encoding="utf-8") as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {}
+    if cache.get("day") == str(today) or (cache and now.hour < 7):
+        return cache, None
+    prev_end = today.replace(day=1) - datetime.timedelta(days=1)
+    spans = [(prev_end.replace(day=1), prev_end), (today.replace(day=1), today)]
+    try:
+        raw = fetch_thuhoi_raw([(a.strftime("%d/%m/%Y"), b.strftime("%d/%m/%Y")) for a, b in spans])
+        months = []
+        for (a, b), rows in zip(spans, raw):
+            accs, partner = parse_thuhoi(rows)
+            months.append({"label": a.strftime("%m/%Y"), "range": f"{a:%d/%m/%Y} – {b:%d/%m/%Y}", "accs": accs, "partner": partner})
+        cache = {"day": str(today), "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
+        tmp = TH_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(tmp, TH_CACHE)
+    except Exception as e:
+        log(f"[LOI] thu hoi: {e}")
+        msg = str(e).splitlines()[0][:150]
+        if not cache:
+            return {}, f"Không lấy được số thu hồi từ fox-erp.fpt.net ({msg})."
+        warn = f"Không lấy được số thu hồi mới từ fox-erp.fpt.net ({msg}). Đang dùng số liệu lúc {cache.get('fetched_at')}."
+    return cache, warn
+
 
 def build_ton(acc_to_code):
     files = ton_files()
@@ -756,6 +912,7 @@ def build_data():
         ton, ton_meta = live, live_meta
     chk, chk_meta = build_checklist(acc_to_code)
     cll, cll_meta, cll_warn = get_cll(acc_to_code)
+    th, th_warn = get_thuhoi()
     lt, lt_warn = get_lichtruc()
     pbi, pbi_warn = get_pbi(kpi["doi_truong"])
     plan, plan_meta = build_plan(codes, today.year, today.month, lt)
@@ -846,8 +1003,10 @@ def build_data():
                     "level": (pr or {}).get("Sum(Dim_captain.level)"), "au": (pr or {}).get("measure.AU"),
                     "tk": (pr or {}).get("measure.Slg_Triển_khai"), "bt": (pr or {}).get("measure.Slg BT")} if pr else None,
             "trend": [trend[d].get(code, 0) for d in trend],
+            "thuhoi": [m["accs"].get((e.get("acc") or "").upper(), {"tong": 0, "da": 0, "chua": 0, "ktc": 0}) if mapped else None
+                       for m in th.get("months", [])],
         })
-    warns = [w for w in [mypt_warn, lt_warn, pbi_warn, cll_warn] if w]
+    warns = [w for w in [mypt_warn, lt_warn, pbi_warn, cll_warn, th_warn] if w]
     if pbi:
         miss = [k["name"] for k in ktv if k["code"] not in pbi["rows"]]
         if miss:
@@ -862,7 +1021,8 @@ def build_data():
         "generated": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"), "today": today.day, "month": today.month,
         "year": today.year, "days": days_in_month, "kpi": {k: v for k, v in kpi.items() if k != "pbi_key"}, "people": people, "trend_dates": list(trend),
         "ton_meta": ton_meta, "chk_meta": chk_meta, "cll_meta": cll_meta, "plan_meta": plan_meta, "mypt_at": mypt.get("fetched_at"), "warns": warns,
-        "pbi_at": (pbi or {}).get("fetched_at"), "kpi_defs": [[n, op, t, k] for n, _, op, t, k in KPI_DEFS],
+        "pbi_at": (pbi or {}).get("fetched_at"),
+        "thuhoi_meta": {"date": th["fetched_at"], "months": [{"label": m["label"], "range": m["range"], "partner": m["partner"]} for m in th["months"]]} if th else None, "kpi_defs": [[n, op, t, k] for n, _, op, t, k in KPI_DEFS],
     }
 
 

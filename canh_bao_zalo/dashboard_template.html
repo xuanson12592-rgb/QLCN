@@ -51,11 +51,13 @@ svg.spark{vertical-align:middle}
  <button data-t="kpi" class="on">Tổng hợp KPI</button>
  <button data-t="cal">Lịch trực / điểm danh</button>
  <button data-t="ton">Tồn ca</button>
+ <button data-t="th">Thu hồi thiết bị</button>
  <button data-t="cfg">Chỉ tiêu &amp; nguồn dữ liệu</button>
 </div>
 <div class="panel on" id="p-kpi"></div>
 <div class="panel" id="p-cal"></div>
 <div class="panel" id="p-ton"></div>
+<div class="panel" id="p-th"></div>
 <div class="panel" id="p-cfg"></div>
 </div>
 <script>
@@ -191,6 +193,26 @@ $("#p-ton").innerHTML = `<div class="toolbar">
 renderTonSum();
 renderTon();
 
+// ---- Thu hoi thiet bi ----
+(function(){
+  const M = D.thuhoi_meta;
+  if (!M) { $("#p-th").innerHTML = `<div class="muted">Chưa có số liệu thu hồi: mở và đăng nhập fox-erp.fpt.net trong Chrome bot.</div>`; return; }
+  const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
+  const cells = x => x ? `<td class="n"><b>${x.tong}</b></td><td class="n ok">${x.da} <span class="muted">(${pc(x.da, x.tong)})</span></td>
+    <td class="n">${x.chua} <span class="muted">(${pc(x.chua, x.tong)})</span></td><td class="n bad">${x.ktc} <span class="muted">(${pc(x.ktc, x.tong)})</span></td>`
+    : `<td class="n" colspan="4">-</td>`;
+  const sum = i => P.reduce((s, p) => { const x = p.thuhoi[i]; if (x) ["tong","da","chua","ktc"].forEach(k => s[k] += x[k]); return s; }, {tong:0, da:0, chua:0, ktc:0});
+  const last = M.months.length - 1;
+  const list = [...P].sort((a,b) => ((b.thuhoi[last] || {}).tong || 0) - ((a.thuhoi[last] || {}).tong || 0));
+  $("#p-th").innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th rowspan="2">KTV</th>${
+    M.months.map(m => `<th class="n" colspan="4">Tháng ${esc(m.label)} (${esc(m.range)})</th>`).join("")}</tr><tr>${
+    M.months.map(() => `<th class="n">Tổng TB</th><th class="n">Đã thu hồi</th><th class="n">Chưa thu hồi</th><th class="n">TH không thành công</th>`).join("")}</tr></thead><tbody>${
+    list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${M.months.map((m, i) => cells(p.thuhoi[i])).join("")}</tr>`).join("")
+    }<tr><td><b>Cộng ${P.length} KTV</b></td>${M.months.map((m, i) => cells(sum(i))).join("")}</tr>
+    <tr><td><b>Toàn đối tác</b></td>${M.months.map(m => cells(m.partner)).join("")}</tr></tbody></table></div>
+    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ 7h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, tất cả lý do thu hồi. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho.</p>`;
+})();
+
 // ---- Config ----
 const K = D.kpi;
 $("#p-cfg").innerHTML = `<div class="card"><h3 style="margin-top:0">KPI sức khỏe (Power BI Sức khỏe chi nhánh)</h3><table><tbody>
@@ -209,6 +231,7 @@ $("#p-cfg").innerHTML = `<div class="card"><h3 style="margin-top:0">KPI sức kh
   <tr><td>Tồn ca</td><td>${D.ton_meta ? esc(D.ton_meta.file) : "chưa có"} · xu hướng từ ${D.trend_dates.length} báo cáo (${esc(D.trend_dates.join(", "))})</td></tr>
   <tr><td>Checklist ≥ 24h</td><td>${D.chk_meta ? esc(D.chk_meta.file) + " (" + esc(D.chk_meta.date) + ")" : "chưa có"}</td></tr>
   <tr><td>Checklist lặp lần 2 / lần 3</td><td>${D.cll_meta ? esc(D.cll_meta.file) + " — " + esc(D.cll_meta.range) + ", lấy lúc " + esc(D.cll_meta.date) : "chưa có"}</td></tr>
+  <tr><td>Thu hồi thiết bị</td><td>${D.thuhoi_meta ? "fox-erp.fpt.net · Báo cáo chung · TIN/PNC — lấy lúc " + esc(D.thuhoi_meta.date) : "chưa có"}</td></tr>
   <tr><td>Lịch trực</td><td>${D.plan_meta ? esc(D.plan_meta.file) : "chưa có"}</td></tr></tbody></table></div>`;
 
 function showTab(t){
