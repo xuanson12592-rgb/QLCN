@@ -746,7 +746,7 @@ def parse_thuhoi(rows):
             accs[r[1].upper()] = d
         elif not r[0].startswith("06."):
             partner = d
-    if rows and accs and partner and sum(a["tong"] for a in accs.values()) != partner["tong"]:
+    if partner and sum(a["tong"] for a in accs.values()) != partner["tong"]:
         raise RuntimeError("bảng thu hồi chưa tải đủ các dòng nhân viên")
     return accs, partner
 
