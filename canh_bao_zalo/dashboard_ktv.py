@@ -818,7 +818,7 @@ def fetch_bill_raw(sender):
             pg.get_by_text("File", exact=True).first.click()
             pg.wait_for_timeout(3500)
             items = pg.locator(".search-result-file").filter(has=pg.locator(f".search-result-file__file-size[title$='- {sender}']"))
-            for i in range(min(items.count(), 3)):  # Zalo xep file moi nhat len dau
+            for i in range(items.count()):  # Zalo xep file moi nhat len dau
                 it = items.nth(i)
                 info = [t.strip() for t in it.inner_text().split("\n") if t.strip()]
                 it.hover()
@@ -848,6 +848,8 @@ def get_bill(sender):
                 cache = json.load(f)
         except Exception:
             cache = {}
+    if cache.get("sender") != sender:
+        cache = {}
     if cache.get("day") == str(today) or (cache and now.hour < 7):
         return cache, None
     try:
@@ -859,6 +861,8 @@ def get_bill(sender):
         out = []
         for r in rows:
             day = r.get(col)
+            if isinstance(day, datetime.date):  # o dinh dang ngay thay vi so ngay trong thang
+                day = day.day
             out.append([str(r.get("Phân công") or "").strip().upper().split(".")[-1],
                         int(day) if isinstance(day, (int, float)) else 0, str(r.get("Tình trạng") or "").strip()])
         cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "file": name, "sent": sent,
