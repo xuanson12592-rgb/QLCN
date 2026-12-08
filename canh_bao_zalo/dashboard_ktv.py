@@ -838,7 +838,7 @@ def fetch_bill_raw(sender):
 
 def get_bill(sender):
     """(cache, warn): danh sach bill giao trong thang tu file Excel tren Zalo; moi ngay tai 1 lan tu 7h.
-    cache["rows"] = [[tai khoan duoc phan cong, ngay thanh toan thang truoc, tinh trang], ...]."""
+    cache["rows"] = [[tai khoan duoc phan cong, ngay thanh toan thang truoc, tinh trang, so hop dong], ...]."""
     now = datetime.datetime.now()
     today = now.date()
     cache, warn = {}, None
@@ -848,7 +848,7 @@ def get_bill(sender):
                 cache = json.load(f)
         except Exception:
             cache = {}
-    if cache.get("sender") != sender:
+    if cache.get("sender") != sender or any(len(r) < 4 for r in cache.get("rows", [])):
         cache = {}
     if cache.get("day") == str(today) or (cache and now.hour < 7):
         return cache, None
@@ -864,7 +864,8 @@ def get_bill(sender):
             if isinstance(day, datetime.date):  # o dinh dang ngay thay vi so ngay trong thang
                 day = day.day
             out.append([str(r.get("Phân công") or "").strip().upper().split(".")[-1],
-                        int(day) if isinstance(day, (int, float)) else 0, str(r.get("Tình trạng") or "").strip()])
+                        int(day) if isinstance(day, (int, float)) else 0, str(r.get("Tình trạng") or "").strip(),
+                        str(r.get("Hợp đồng") or "").strip().upper()])
         cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "file": name, "sent": sent,
                  "sender": sender, "prev_month": int(re.search(r"\d+", col).group()), "rows": out}
         tmp = BILL_CACHE + ".tmp"
@@ -880,20 +881,143 @@ def get_bill(sender):
     return cache, warn
 
 
-def bill_stats(cache, day):
-    """{tai khoan: {giao, da, cung_ky, ca_thang}}: da = so dong co Tinh trang (None neu file chua dien cot nay),
-    cung_ky = so bill thanh toan thang truoc tinh den ngay `day`."""
-    has_tt = any(r[2] for r in cache.get("rows", []))
+BILLTT_CACHE = os.path.join(BASE, "bill_tt_cache.json")
+# Chay trong trang mvc.inside.fpt.net: tra "Liet ke cuoc" cua tung hop dong, giu cac hoa don co noi dung "... YYYY.MM" thuoc `periods`
+BILLTT_JS = """async ([contracts, ids, periods]) => {
+  const hdr = {'X-Requested-With': 'XMLHttpRequest'}, out = {};
+  const day = v => { const m = /\\d+/.exec(v || ''); if (!m) return ''; const d = new Date(+m[0]);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const one = async c => {
+    try {
+      let id = ids[c];
+      if (!id) {
+        const r = await fetch('/InternetSubs/Accounting/LayoutSearch20/onLS_ViewReport', {method: 'POST',
+          headers: {...hdr, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'}, body: 'LocationID=58&Search=4&KeywordSup=1&Keyword=' + encodeURIComponent(c)});
+        const hit = JSON.parse((await r.json()).data).find(x => String(x.Contract).toUpperCase() === c);
+        if (!hit) { out[c] = {err: 'không tìm thấy hợp đồng'}; return; }
+        id = hit.ID;
+      }
+      const r = await fetch('/InternetSubs/Accounting/BillHistoryNew/LoadReport?vID=' + id + '&QMont=0&QYear=0&IsSSTCus=0', {headers: hdr});
+      const j = await r.json();
+      if (j.msg !== 'success' || !Array.isArray(j.data)) { out[c] = {err: String(j.msg).slice(0, 80)}; return; }
+      out[c] = {id, bills: j.data.map(b => [(/\\d{4}\\.\\d{2}/.exec(b.Content || '') || [''])[0], b.Amount || 0, b.PaidTotal || 0, day(b.LastPaidDate)])
+        .filter(b => periods.includes(b[0]))};
+    } catch (e) { out[c] = {err: String(e).slice(0, 80)}; }
+  };
+  for (let i = 0; i < contracts.length; i += 4) await Promise.all(contracts.slice(i, i + 4).map(one));
+  return out;
+}"""
+
+
+def bill_periods(today):
+    """Ky cuoc cua hoa don thu trong thang nay va thang truoc: cuoc thang M-1 duoc thu trong thang M."""
+    out, y, m = [], today.year, today.month
+    for _ in range(2):
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+        out.append(f"{y}.{m:02d}")
+    return out
+
+
+def fetch_bill_tt(contracts, ids, periods):
+    """{hop dong: {id, bills: [[ky cuoc, so tien, da thanh toan, ngay thanh toan cuoi], ...]} | {err}}
+    tu inside.fpt.net > Liet ke cuoc (can phien inside.fpt.net trong Chrome bot)."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        ctx = p.chromium.connect_over_cdp(CDP_URL).contexts[0]
+        left = next((f for pg in ctx.pages for f in pg.frames if "left.asp" in f.url.lower()), None)
+        if left is None:
+            raise RuntimeError("chưa đăng nhập inside.fpt.net trong Chrome bot")
+        pg = left.page
+        left.locator("a[onclick*='BillHistoryNew']").first.dispatch_event("click")
+        for _ in range(30):
+            pg.wait_for_timeout(1000)
+            fr = next((f for f in pg.frames if "billhistorynew" in f.url.lower()), None)
+            if fr and fr.locator("#btnLS_ViewReport").count():
+                break
+        else:
+            raise RuntimeError("không mở được trang Liệt kê cước")
+        out = {}
+        for i in range(0, len(contracts), 40):
+            out.update(fr.evaluate(BILLTT_JS, [contracts[i:i + 40], ids, periods]))
+        return out
+
+
+def get_bill_tt(bill):
+    """(cache, warn): tinh trang thanh toan hoa don cuoc cua cac hop dong trong file thu bill; moi ngay tra 1 lan tu 7h.
+    cache["tt"] = {hop dong: [[ky cuoc, so tien, da thanh toan, ngay thanh toan cuoi], ...]}."""
+    now = datetime.datetime.now()
+    today = now.date()
+    contracts = sorted({r[3] for r in bill.get("rows", []) if r[3]})
+    if not contracts:
+        return {}, None
+    cache = {}
+    if os.path.exists(BILLTT_CACHE):
+        try:
+            with open(BILLTT_CACHE, encoding="utf-8") as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {}
+    periods = bill_periods(today)
+    fresh = cache.get("periods") == periods and all(c in cache.get("tt", {}) for c in contracts)
+    if fresh and (cache.get("day") == str(today) or now.hour < 7):
+        return cache, None
+    try:
+        res = fetch_bill_tt(contracts, cache.get("ids", {}), periods)
+        bad = {c: v["err"] for c, v in res.items() if "err" in v}
+        if len(bad) > len(contracts) // 20:  # mat phien giua chung: khong dung so thieu
+            raise RuntimeError(f"{len(bad)}/{len(contracts)} hợp đồng không tra được ({next(iter(bad.values()))})")
+        cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "periods": periods,
+                 "ids": {**cache.get("ids", {}), **{c: v["id"] for c, v in res.items() if "id" in v}},
+                 "tt": {c: v.get("bills") for c, v in res.items()}, "errors": len(bad)}
+        tmp = BILLTT_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(tmp, BILLTT_CACHE)
+        return cache, None
+    except Exception as e:
+        log(f"[LOI] thanh toan cuoc: {e}")
+        msg = str(e).splitlines()[0][:150]
+        if not fresh:
+            return {}, f"Không tra được tình trạng thanh toán cước trên inside.fpt.net ({msg})."
+        return cache, f"Không tra được tình trạng thanh toán cước mới trên inside.fpt.net ({msg}). Đang dùng số lúc {cache.get('fetched_at')}."
+
+
+def bill_stats(cache, today, tt=None):
+    """{tai khoan: {giao, da, ton, kbill, cung_ky, ca_thang, ton_truoc}}.
+    Khong co `tt` (so Inside): da = so dong co Tinh trang (None neu file chua dien), cung_ky / ca_thang theo cot "Ngay TT Tn".
+    Co `tt`: thang nay da = moi hoa don ky nay da thanh toan du, ton = con hoa don chua du, kbill = khong co hoa don / khong tra duoc;
+    thang truoc ca_thang = da thanh toan du (den nay), cung_ky = da du tinh den cung ngay thang truoc, ton_truoc = con no."""
+    rows = cache.get("rows", [])
+    has_tt = any(r[2] for r in rows)
+    cur, prev = bill_periods(today)
+    first = today.replace(day=1)
+    cutoff = str((first - datetime.timedelta(days=1)).replace(day=1) + datetime.timedelta(days=today.day - 1))
+    cutoff = min(cutoff, str(first - datetime.timedelta(days=1)))
     out = {}
-    for acc, d, tt in cache.get("rows", []):
-        x = out.setdefault(acc, {"giao": 0, "da": 0 if has_tt else None, "cung_ky": 0, "ca_thang": 0})
+    for acc, d, st, contract in rows:
+        x = out.setdefault(acc, {"giao": 0, "da": 0 if has_tt or tt else None, "ton": None, "kbill": None, "cung_ky": 0, "ca_thang": 0,
+                                 "ton_truoc": None, **({"ton": 0, "kbill": 0, "ton_truoc": 0} if tt else {})})
         x["giao"] += 1
-        if has_tt and tt:
+        if not tt:
+            x["da"] = x["da"] + 1 if has_tt and st else x["da"]
+            x["ca_thang"] += d > 0
+            x["cung_ky"] += 0 < d <= today.day
+            continue
+        bills = tt.get(contract) or []
+        b_cur, b_prev = [b for b in bills if b[0] == cur], [b for b in bills if b[0] == prev]
+        if not b_cur:
+            x["kbill"] += 1
+        elif all(b[2] >= b[1] for b in b_cur):
             x["da"] += 1
-        if d > 0:
+        else:
+            x["ton"] += 1
+        if b_prev and all(b[2] >= b[1] for b in b_prev):
             x["ca_thang"] += 1
-            if d <= day:
-                x["cung_ky"] += 1
+            x["cung_ky"] += max(b[3] for b in b_prev) <= cutoff
+        elif b_prev:
+            x["ton_truoc"] += 1
     return out
 
 
@@ -1025,7 +1149,8 @@ def build_data():
     cll, cll_meta, cll_warn = get_cll(acc_to_code)
     th, th_warn = get_thuhoi()
     bill, bill_warn = get_bill(kpi.get("bill_zalo") or "Dangthibaotu")
-    bill_by_acc = bill_stats(bill, today.day)
+    btt, btt_warn = get_bill_tt(bill) if bill else ({}, None)
+    bill_by_acc = bill_stats(bill, today, btt.get("tt"))
     if bill and bill["prev_month"] % 12 + 1 != today.month:
         bill_warn = bill_warn or f"File thu bill đang dùng ({bill['file']}) là của tháng {bill['prev_month'] % 12 + 1}, chưa có file tháng {today.month}."
     lt, lt_warn = get_lichtruc()
@@ -1122,7 +1247,7 @@ def build_data():
             "thuhoi": [m["accs"].get((e.get("acc") or "").upper(), {"tong": 0, "da": 0, "chua": 0, "ktc": 0}) if mapped else None
                        for m in th.get("months", [])],
         })
-    warns = [w for w in [mypt_warn, lt_warn, pbi_warn, cll_warn, th_warn, bill_warn] if w]
+    warns = [w for w in [mypt_warn, lt_warn, pbi_warn, cll_warn, th_warn, bill_warn, btt_warn] if w]
     if pbi:
         miss = [k["name"] for k in ktv if k["code"] not in pbi["rows"]]
         if miss:
@@ -1139,6 +1264,7 @@ def build_data():
         "ton_meta": ton_meta, "chk_meta": chk_meta, "cll_meta": cll_meta, "plan_meta": plan_meta, "mypt_at": mypt.get("fetched_at"), "warns": warns,
         "pbi_at": (pbi or {}).get("fetched_at"),
         "bill_meta": {"date": bill["fetched_at"], "file": bill["file"], "sent": bill["sent"], "sender": bill["sender"], "prev_month": bill["prev_month"],
+                      "inside": btt.get("fetched_at"), "inside_err": btt.get("errors", 0),
                       "total": len(bill["rows"]), "others": sum(v["giao"] for a, v in bill_by_acc.items()
                                                                if a not in {(p["acc"] or "").upper().split(".")[-1] for p in people})} if bill else None,
         "thuhoi_meta": {"date": th["fetched_at"], "months": [{"label": m["label"], "range": m["range"], "partner": m["partner"]} for m in th["months"]]} if th else None, "kpi_defs": [[n, op, t, k] for n, _, op, t, k in KPI_DEFS],

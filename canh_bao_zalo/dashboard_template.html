@@ -220,20 +220,23 @@ renderTon();
   const M = D.bill_meta;
   if (!M) { $("#p-bill").innerHTML = `<div class="muted">Chưa có file thu bill: bot chưa tải được file Excel thu bill từ Zalo.</div>`; return; }
   const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
-  const cur = M.prev_month % 12 + 1, hasDa = P.some(p => p.bill && p.bill.da != null);
-  const cells = x => !x ? `<td class="n" colspan="5">-</td>` : `<td class="n"><b>${x.giao}</b></td>
-    <td class="n ok">${x.da == null ? "-" : x.da + ` <span class="muted">(${pc(x.da, x.giao)})</span>`}</td>
-    <td class="n bad">${x.da == null ? "-" : (x.giao - x.da) + ` <span class="muted">(${pc(x.giao - x.da, x.giao)})</span>`}</td>
-    <td class="n">${x.cung_ky} <span class="muted">(${pc(x.cung_ky, x.giao)})</span></td>
-    <td class="n">${x.ca_thang} <span class="muted">(${pc(x.ca_thang, x.giao)})</span></td>`;
+  const cur = M.prev_month % 12 + 1, prev = M.prev_month, ins = !!M.inside, hasDa = P.some(p => p.bill && p.bill.da != null);
+  const num = (n, t, cls) => `<td class="n ${cls || ""}">${n == null ? "-" : n + ` <span class="muted">(${pc(n, t)})</span>`}</td>`;
+  const cells = x => `<td class="n"><b>${x.giao}</b></td>${num(x.da, x.giao, "ok")}${num(ins ? x.ton : x.da == null ? null : x.giao - x.da, x.giao, "bad")}
+    ${ins ? `<td class="n">${x.kbill}</td>` : ""}${num(x.cung_ky, x.giao)}${num(x.ca_thang, x.giao, ins ? "ok" : "")}${ins ? num(x.ton_truoc, x.giao, "bad") : ""}`;
+  const keys = ["giao", "da", "ton", "kbill", "cung_ky", "ca_thang", "ton_truoc"];
   const list = P.filter(p => p.bill).sort((a,b) => b.bill.giao - a.bill.giao);
-  const sum = list.reduce((s, p) => { ["giao","cung_ky","ca_thang"].forEach(k => s[k] += p.bill[k]); if (hasDa) s.da += p.bill.da; return s; }, {giao:0, da: hasDa ? 0 : null, cung_ky:0, ca_thang:0});
-  $("#p-bill").innerHTML = `${hasDa ? "" : `<div class="warn">File chưa điền cột "Tình trạng" nên chưa có số bill đã thu / còn tồn tháng ${cur}.</div>`}
+  const sum = list.reduce((s, p) => { keys.forEach(k => { if (p.bill[k] != null) s[k] = (s[k] || 0) + p.bill[k]; }); return s; }, Object.fromEntries(keys.map(k => [k, null])));
+  $("#p-bill").innerHTML = `${hasDa ? "" : `<div class="warn">Chưa tra được tình trạng thanh toán trên Inside và file chưa điền cột "Tình trạng" nên chưa có số bill đã thu / còn tồn tháng ${cur}.</div>`}
     <div style="overflow-x:auto"><table><thead><tr><th>KTV (cột Phân công)</th><th class="n">Bill giao T${cur}</th><th class="n">Đã thu T${cur}</th><th class="n">Còn tồn T${cur}</th>
-    <th class="n">Đã TT cùng kỳ T${M.prev_month} (đến ngày ${D.today})</th><th class="n">Đã TT cả T${M.prev_month}</th></tr></thead><tbody>${
+    ${ins ? `<th class="n">Chưa có hóa đơn T${cur}</th><th class="n">Đã thu cùng kỳ T${prev} (đến ngày ${D.today}/${prev})</th><th class="n">Đã thu T${prev} (đến nay)</th><th class="n">Còn tồn T${prev}</th>`
+          : `<th class="n">Đã TT cùng kỳ T${prev}</th><th class="n">Đã TT cả T${prev}</th>`}</tr></thead><tbody>${
     list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${cells(p.bill)}</tr>`).join("")
     }<tr><td><b>Cộng ${list.length} KTV</b></td>${cells(sum)}</tr></tbody></table></div>
-    <p class="muted">Nguồn: file ${esc(M.file)} do ${esc(M.sender)} gửi trên Zalo (${esc(M.sent)}), bot tải lúc ${esc(M.date)} (mỗi ngày 1 lần từ 7h; số chỉ đổi khi có file mới). File có ${M.total} hợp đồng${M.others ? `, trong đó ${M.others} hợp đồng phân công cho người ngoài danh sách KTV` : ""}. Đã thu T${cur} = dòng có điền cột "Tình trạng"; đã TT T${M.prev_month} tính theo cột "Ngày TT T${M.prev_month}" của chính các hợp đồng này.</p>`;
+    <p class="muted">Danh sách hợp đồng và người thu: file ${esc(M.file)} do ${esc(M.sender)} gửi trên Zalo (${esc(M.sent)}), bot tải lúc ${esc(M.date)}. File có ${M.total} hợp đồng${M.others ? `, trong đó ${M.others} hợp đồng phân công cho người ngoài danh sách KTV` : ""}.
+    ${ins ? `Tình trạng thanh toán: inside.fpt.net → Liệt kê cước của từng hợp đồng, tra lúc ${esc(M.inside)} (mỗi ngày 1 lần từ 7h)${M.inside_err ? `; ${M.inside_err} hợp đồng không tra được, tính vào cột "Chưa có hóa đơn"` : ""}.
+      Bill T${cur} = hóa đơn cước kỳ tháng ${prev}, bill T${prev} = hóa đơn cước kỳ tháng ${(prev + 10) % 12 + 1}. Đã thu = mọi hóa đơn của kỳ đã thanh toán đủ; còn tồn = còn hóa đơn chưa thanh toán đủ. Số tháng ${prev} tính trên chính các hợp đồng giao tháng ${cur}; phần còn lại là hợp đồng không có hóa đơn kỳ đó.`
+          : `Đã thu T${cur} = dòng có điền cột "Tình trạng"; đã TT T${prev} tính theo cột "Ngày TT T${prev}" của chính các hợp đồng này.`}</p>`;
 })();
 
 // ---- Config ----
