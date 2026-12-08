@@ -18,6 +18,7 @@ KTV_FILE = os.path.join(BASE, "ktv.csv")
 KPI_FILE = os.path.join(BASE, "kpi.json")
 MYPT_CACHE = os.path.join(BASE, "mypt_cache.json")
 CDP_URL = "http://127.0.0.1:9333"
+DAILY_HOUR = 8  # gio lay lai cac bao cao moi ngay 1 lan (thu hoi, thu bill, thanh toan cuoc); trung voi tac vu Dashboard16KTV_8h
 DEPART = os.environ.get("MYPT_DEPART", "PKHAUSR1")
 API = "https://apis.fpt.vn"
 
@@ -763,7 +764,7 @@ def parse_thuhoi(rows):
 
 
 def get_thuhoi():
-    """(cache, warn): so thu hoi thiet bi thang truoc va thang nay theo account; moi ngay lay 1 lan tu 7h."""
+    """(cache, warn): so thu hoi thiet bi thang truoc va thang nay theo account; moi ngay lay 1 lan tu DAILY_HOUR gio."""
     now = datetime.datetime.now()
     today = now.date()
     cache, warn = {}, None
@@ -773,7 +774,7 @@ def get_thuhoi():
                 cache = json.load(f)
         except Exception:
             cache = {}
-    if cache.get("day") == str(today) or (cache and now.hour < 7):
+    if cache.get("day") == str(today) or (cache and now.hour < DAILY_HOUR):
         return cache, None
     prev_end = today.replace(day=1) - datetime.timedelta(days=1)
     spans = [(prev_end.replace(day=1), prev_end), (today.replace(day=1), today)]
@@ -783,7 +784,7 @@ def get_thuhoi():
         for (a, b), rows in zip(spans, raw):
             accs, partner = parse_thuhoi(rows)
             months.append({"label": a.strftime("%m/%Y"), "range": f"{a:%d/%m/%Y} – {b:%d/%m/%Y}", "accs": accs, "partner": partner})
-        cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
+        cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
         tmp = TH_CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False)
@@ -837,7 +838,7 @@ def fetch_bill_raw(sender):
 
 
 def get_bill(sender):
-    """(cache, warn): danh sach bill giao trong thang tu file Excel tren Zalo; moi ngay tai 1 lan tu 7h.
+    """(cache, warn): danh sach bill giao trong thang tu file Excel tren Zalo; moi ngay tai 1 lan tu DAILY_HOUR gio.
     cache["rows"] = [[tai khoan duoc phan cong, ngay thanh toan thang truoc, tinh trang, so hop dong], ...]."""
     now = datetime.datetime.now()
     today = now.date()
@@ -850,7 +851,7 @@ def get_bill(sender):
             cache = {}
     if cache.get("sender") != sender or any(len(r) < 4 for r in cache.get("rows", [])):
         cache = {}
-    if cache.get("day") == str(today) or (cache and now.hour < 7):
+    if cache.get("day") == str(today) or (cache and now.hour < DAILY_HOUR):
         return cache, None
     try:
         name, sent, rows = fetch_bill_raw(sender)
@@ -866,7 +867,7 @@ def get_bill(sender):
             out.append([str(r.get("Phân công") or "").strip().upper().split(".")[-1],
                         int(day) if isinstance(day, (int, float)) else 0, str(r.get("Tình trạng") or "").strip(),
                         str(r.get("Hợp đồng") or "").strip().upper()])
-        cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "file": name, "sent": sent,
+        cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "file": name, "sent": sent,
                  "sender": sender, "prev_month": int(re.search(r"\d+", col).group()), "rows": out}
         tmp = BILL_CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -955,7 +956,7 @@ def bill_ref_day(bill, today):
 
 
 def get_bill_tt(bill, ref):
-    """(cache, warn): tinh trang thanh toan hoa don cuoc cua cac hop dong trong file thu bill; moi ngay tra 1 lan tu 7h.
+    """(cache, warn): tinh trang thanh toan hoa don cuoc cua cac hop dong trong file thu bill; moi ngay tra 1 lan tu DAILY_HOUR gio.
     `ref` = bill_ref_day(): thang cua file quyet dinh ky cuoc can tra.
     cache["tt"] = {hop dong: [[ky cuoc, so tien, da thanh toan, ngay thanh toan cuoi], ...]}."""
     now = datetime.datetime.now()
@@ -972,14 +973,14 @@ def get_bill_tt(bill, ref):
             cache = {}
     periods = bill_periods(ref)
     fresh = cache.get("periods") == periods and all(c in cache.get("tt", {}) for c in contracts)
-    if fresh and (cache.get("day") == str(today) or now.hour < 7):
+    if fresh and (cache.get("day") == str(today) or now.hour < DAILY_HOUR):
         return cache, None
     try:
         res = fetch_bill_tt(contracts, cache.get("ids", {}), periods)
         bad = {c: v["err"] for c, v in res.items() if "err" in v}
         if len(bad) > len(contracts) // 20:  # mat phien giua chung: khong dung so thieu
             raise RuntimeError(f"{len(bad)}/{len(contracts)} hợp đồng không tra được ({next(iter(bad.values()))})")
-        cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "periods": periods,
+        cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "periods": periods,
                  "ids": {**cache.get("ids", {}), **{c: v["id"] for c, v in res.items() if "id" in v}},
                  "tt": {c: v.get("bills") for c, v in res.items()}, "errors": len(bad)}
         tmp = BILLTT_CACHE + ".tmp"
@@ -1271,7 +1272,7 @@ def build_data():
     if not ton_meta:
         warns.append("Chưa có dữ liệu tồn ca: đăng nhập inside.fpt.net trong Chrome bot, hoặc tải file bao_cao_chi_tiet_ton__*.xlsx vào Downloads.")
     return {
-        "generated": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"), "today": today.day, "month": today.month,
+        "generated": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"), "today": today.day, "month": today.month, "daily_hour": DAILY_HOUR,
         "year": today.year, "days": days_in_month, "kpi": {k: v for k, v in kpi.items() if k != "pbi_key"}, "people": people, "trend_dates": list(trend),
         "ton_meta": ton_meta, "chk_meta": chk_meta, "cll_meta": cll_meta, "plan_meta": plan_meta, "mypt_at": mypt.get("fetched_at"), "warns": warns,
         "pbi_at": (pbi or {}).get("fetched_at"),

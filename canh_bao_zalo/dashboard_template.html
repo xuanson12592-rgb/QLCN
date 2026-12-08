@@ -212,7 +212,7 @@ renderTon();
     list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${M.months.map((m, i) => cells(p.thuhoi[i])).join("")}</tr>`).join("")
     }<tr><td><b>Cộng ${P.length} KTV</b></td>${M.months.map((m, i) => cells(sum(i))).join("")}</tr>
     <tr><td><b>Toàn đối tác</b></td>${M.months.map(m => cells(m.partner)).join("")}</tr></tbody></table></div>
-    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ 7h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, tất cả lý do thu hồi. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho.</p>`;
+    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ ${D.daily_hour}h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, tất cả lý do thu hồi. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho.</p>`;
 })();
 
 // ---- Thu bill ----
@@ -234,7 +234,7 @@ renderTon();
     list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${cells(p.bill)}</tr>`).join("")
     }<tr><td><b>Cộng ${list.length} KTV</b></td>${cells(sum)}</tr></tbody></table></div>
     <p class="muted">Danh sách hợp đồng và người thu: file ${esc(M.file)} do ${esc(M.sender)} gửi trên Zalo (${esc(M.sent)}), bot tải lúc ${esc(M.date)}. File có ${M.total} hợp đồng${M.others ? `, trong đó ${M.others} hợp đồng phân công cho người ngoài danh sách KTV` : ""}.
-    ${ins ? `Tình trạng thanh toán: inside.fpt.net → Liệt kê cước của từng hợp đồng, tra lúc ${esc(M.inside)} (mỗi ngày 1 lần từ 7h)${M.inside_err ? `; ${M.inside_err} hợp đồng không tra được, tính vào cột "Chưa có hóa đơn"` : ""}.
+    ${ins ? `Tình trạng thanh toán: inside.fpt.net → Liệt kê cước của từng hợp đồng, tra lúc ${esc(M.inside)} (mỗi ngày 1 lần từ ${D.daily_hour}h)${M.inside_err ? `; ${M.inside_err} hợp đồng không tra được, tính vào cột "Chưa có hóa đơn"` : ""}.
       Bill T${cur} = hóa đơn cước kỳ tháng ${prev}, bill T${prev} = hóa đơn cước kỳ tháng ${(prev + 10) % 12 + 1}. Đã thu = mọi hóa đơn của kỳ đã thanh toán đủ; còn tồn = còn hóa đơn chưa thanh toán đủ. Số tháng ${prev} tính trên chính các hợp đồng giao tháng ${cur}; phần còn lại là hợp đồng không có hóa đơn kỳ đó.`
           : `Đã thu T${cur} = dòng có điền cột "Tình trạng"; đã TT T${prev} tính theo cột "Ngày TT T${prev}" của chính các hợp đồng này.`}</p>`;
 })();
