@@ -229,7 +229,7 @@ renderTon();
   const sum = list.reduce((s, p) => { keys.forEach(k => { if (p.bill[k] != null) s[k] = (s[k] || 0) + p.bill[k]; }); return s; }, Object.fromEntries(keys.map(k => [k, null])));
   $("#p-bill").innerHTML = `${hasDa ? "" : `<div class="warn">Chưa tra được tình trạng thanh toán trên Inside và file chưa điền cột "Tình trạng" nên chưa có số bill đã thu / còn tồn tháng ${cur}.</div>`}
     <div style="overflow-x:auto"><table><thead><tr><th>KTV (cột Phân công)</th><th class="n">Bill giao T${cur}</th><th class="n">Đã thu T${cur}</th><th class="n">Còn tồn T${cur}</th>
-    ${ins ? `<th class="n">Chưa có hóa đơn T${cur}</th><th class="n">Đã thu cùng kỳ T${prev} (đến ngày ${D.today}/${prev})</th><th class="n">Đã thu T${prev} (đến nay)</th><th class="n">Còn tồn T${prev}</th>`
+    ${ins ? `<th class="n">Chưa có hóa đơn T${cur}</th><th class="n">Đã thu cùng kỳ T${prev} (đến ngày ${M.day}/${prev})</th><th class="n">Đã thu T${prev} (đến nay)</th><th class="n">Còn tồn T${prev}</th>`
           : `<th class="n">Đã TT cùng kỳ T${prev}</th><th class="n">Đã TT cả T${prev}</th>`}</tr></thead><tbody>${
     list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${cells(p.bill)}</tr>`).join("")
     }<tr><td><b>Cộng ${list.length} KTV</b></td>${cells(sum)}</tr></tbody></table></div>

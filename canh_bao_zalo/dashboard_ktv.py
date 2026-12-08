@@ -944,8 +944,19 @@ def fetch_bill_tt(contracts, ids, periods):
         return out
 
 
-def get_bill_tt(bill):
+def bill_ref_day(bill, today):
+    """Ngay moc de tinh ky cuoc: hom nay neu file thu bill la cua thang nay, khong thi ngay cuoi thang cua file
+    (sang thang moi ma chua co file moi thi van tinh dung thang cua file)."""
+    m = bill["prev_month"] % 12 + 1
+    if m == today.month:
+        return today
+    y = today.year - (m > today.month)
+    return datetime.date(y + m // 12, m % 12 + 1, 1) - datetime.timedelta(days=1)
+
+
+def get_bill_tt(bill, ref):
     """(cache, warn): tinh trang thanh toan hoa don cuoc cua cac hop dong trong file thu bill; moi ngay tra 1 lan tu 7h.
+    `ref` = bill_ref_day(): thang cua file quyet dinh ky cuoc can tra.
     cache["tt"] = {hop dong: [[ky cuoc, so tien, da thanh toan, ngay thanh toan cuoi], ...]}."""
     now = datetime.datetime.now()
     today = now.date()
@@ -959,7 +970,7 @@ def get_bill_tt(bill):
                 cache = json.load(f)
         except Exception:
             cache = {}
-    periods = bill_periods(today)
+    periods = bill_periods(ref)
     fresh = cache.get("periods") == periods and all(c in cache.get("tt", {}) for c in contracts)
     if fresh and (cache.get("day") == str(today) or now.hour < 7):
         return cache, None
@@ -1149,8 +1160,9 @@ def build_data():
     cll, cll_meta, cll_warn = get_cll(acc_to_code)
     th, th_warn = get_thuhoi()
     bill, bill_warn = get_bill(kpi.get("bill_zalo") or "Dangthibaotu")
-    btt, btt_warn = get_bill_tt(bill) if bill else ({}, None)
-    bill_by_acc = bill_stats(bill, today, btt.get("tt"))
+    bill_ref = bill_ref_day(bill, today) if bill else today
+    btt, btt_warn = get_bill_tt(bill, bill_ref) if bill else ({}, None)
+    bill_by_acc = bill_stats(bill, bill_ref, btt.get("tt"))
     if bill and bill["prev_month"] % 12 + 1 != today.month:
         bill_warn = bill_warn or f"File thu bill đang dùng ({bill['file']}) là của tháng {bill['prev_month'] % 12 + 1}, chưa có file tháng {today.month}."
     lt, lt_warn = get_lichtruc()
@@ -1264,7 +1276,7 @@ def build_data():
         "ton_meta": ton_meta, "chk_meta": chk_meta, "cll_meta": cll_meta, "plan_meta": plan_meta, "mypt_at": mypt.get("fetched_at"), "warns": warns,
         "pbi_at": (pbi or {}).get("fetched_at"),
         "bill_meta": {"date": bill["fetched_at"], "file": bill["file"], "sent": bill["sent"], "sender": bill["sender"], "prev_month": bill["prev_month"],
-                      "inside": btt.get("fetched_at"), "inside_err": btt.get("errors", 0),
+                      "inside": btt.get("fetched_at"), "inside_err": btt.get("errors", 0), "day": bill_ref.day,
                       "total": len(bill["rows"]), "others": sum(v["giao"] for a, v in bill_by_acc.items()
                                                                if a not in {(p["acc"] or "").upper().split(".")[-1] for p in people})} if bill else None,
         "thuhoi_meta": {"date": th["fetched_at"], "months": [{"label": m["label"], "range": m["range"], "partner": m["partner"]} for m in th["months"]]} if th else None, "kpi_defs": [[n, op, t, k] for n, _, op, t, k in KPI_DEFS],
