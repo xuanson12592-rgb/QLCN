@@ -20,6 +20,7 @@ import json
 import os
 import random
 import re
+import socket
 import sys
 import time
 import unicodedata
@@ -197,6 +198,7 @@ def build_messages(alert, ktv_map):
 # ---------------------------------------------------------------- Playwright
 
 CDP_PORT = int(os.environ.get("CDP_PORT", "9333"))
+LOCK_PORT = int(os.environ.get("LOCK_PORT", "9334"))
 CHROME_PATHS = [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
                 r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
                 os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
@@ -273,18 +275,24 @@ def read_foxone_text(page):
     }""")
 
 
-def zalo_send(page, phone, message):
+def zalo_send(page, phone, message, zalo_name=""):
+    """Tim theo ten Zalo (cot ten_zalo trong ktv.csv) neu co, khong thi tim theo SDT."""
     page.bring_to_front()
     search = page.locator("#contact-search-input")
     search.click()
     search.fill("")
-    search.type(phone, delay=40)
-    # Muc "Tim ban qua so dien thoai" hien SDT -> bam vao de mo khung chat
-    result = page.get_by_text(phone, exact=True).last
+    search.type(zalo_name or phone, delay=40)
+    if zalo_name:
+        # Ket qua tim kiem hien dung ten Zalo (nam duoi o tim kiem) -> bam vao de mo khung chat
+        result = page.get_by_text(zalo_name, exact=True).first
+    else:
+        # Muc "Tim ban qua so dien thoai" hien SDT -> bam vao de mo khung chat
+        result = page.get_by_text(phone, exact=True).last
     try:
         result.wait_for(state="visible", timeout=8000)
     except Exception:
-        raise RuntimeError(f"Khong tim thay tai khoan Zalo cua SDT {phone}")
+        page.keyboard.press("Escape")
+        raise RuntimeError(f"Khong tim thay tai khoan Zalo cua {zalo_name or 'SDT ' + phone}")
     result.click()
     box = page.locator("#richInput")
     try:
@@ -317,6 +325,15 @@ def zalo_send(page, phone, message):
 
 def run(dry_run=False):
     from playwright.sync_api import sync_playwright
+    # Chi cho 1 ban bot chay: ban thu hai se gui trung canh bao
+    lock = socket.socket()
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        lock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        lock.bind(("127.0.0.1", LOCK_PORT))
+    except OSError:
+        log("Bot da chay o tien trinh khac, thoat.")
+        sys.exit(3)
     ktv_map, ktv_mtime = load_ktv(), os.path.getmtime(KTV_FILE)
     state = load_state()
     with sync_playwright() as p:
@@ -370,7 +387,7 @@ def run(dry_run=False):
                         if rk in sent or fails.get(rk, 0) >= MAX_RETRY:
                             continue
                         try:
-                            zalo_send(zalo, phone, text)
+                            zalo_send(zalo, phone, text, (row.get("ten_zalo") or "").strip())
                             sent[rk] = datetime.now().isoformat(timespec="seconds")
                             log(f"  [OK] Da gui {row['ho_ten']} ({phone})")
                         except Exception as e:

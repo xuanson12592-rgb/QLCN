@@ -51,11 +51,15 @@ svg.spark{vertical-align:middle}
  <button data-t="kpi" class="on">Tổng hợp KPI</button>
  <button data-t="cal">Lịch trực / điểm danh</button>
  <button data-t="ton">Tồn ca</button>
+ <button data-t="th">Thu hồi thiết bị</button>
+ <button data-t="bill">Thu bill</button>
  <button data-t="cfg">Chỉ tiêu &amp; nguồn dữ liệu</button>
 </div>
 <div class="panel on" id="p-kpi"></div>
 <div class="panel" id="p-cal"></div>
 <div class="panel" id="p-ton"></div>
+<div class="panel" id="p-th"></div>
+<div class="panel" id="p-bill"></div>
 <div class="panel" id="p-cfg"></div>
 </div>
 <script>
@@ -191,6 +195,50 @@ $("#p-ton").innerHTML = `<div class="toolbar">
 renderTonSum();
 renderTon();
 
+// ---- Thu hoi thiet bi ----
+(function(){
+  const M = D.thuhoi_meta;
+  if (!M) { $("#p-th").innerHTML = `<div class="muted">Chưa có số liệu thu hồi: mở và đăng nhập fox-erp.fpt.net trong Chrome bot.</div>`; return; }
+  const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
+  const cells = x => x ? `<td class="n"><b>${x.tong}</b></td><td class="n ok">${x.da} <span class="muted">(${pc(x.da, x.tong)})</span></td>
+    <td class="n">${x.chua} <span class="muted">(${pc(x.chua, x.tong)})</span></td><td class="n bad">${x.ktc} <span class="muted">(${pc(x.ktc, x.tong)})</span></td>`
+    : `<td class="n" colspan="4">-</td>`;
+  const sum = i => P.reduce((s, p) => { const x = p.thuhoi[i]; if (x) ["tong","da","chua","ktc"].forEach(k => s[k] += x[k]); return s; }, {tong:0, da:0, chua:0, ktc:0});
+  const last = M.months.length - 1;
+  const list = [...P].sort((a,b) => ((b.thuhoi[last] || {}).tong || 0) - ((a.thuhoi[last] || {}).tong || 0));
+  $("#p-th").innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th rowspan="2">KTV</th>${
+    M.months.map(m => `<th class="n" colspan="4">Tháng ${esc(m.label)} (${esc(m.range)})</th>`).join("")}</tr><tr>${
+    M.months.map(() => `<th class="n">Tổng TB</th><th class="n">Đã thu hồi</th><th class="n">Chưa thu hồi</th><th class="n">TH không thành công</th>`).join("")}</tr></thead><tbody>${
+    list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${M.months.map((m, i) => cells(p.thuhoi[i])).join("")}</tr>`).join("")
+    }<tr><td><b>Cộng ${P.length} KTV</b></td>${M.months.map((m, i) => cells(sum(i))).join("")}</tr>
+    <tr><td><b>Toàn đối tác</b></td>${M.months.map(m => cells(m.partner)).join("")}</tr></tbody></table></div>
+    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ ${D.daily_hour}h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, tất cả lý do thu hồi. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho.</p>`;
+})();
+
+// ---- Thu bill ----
+(function(){
+  const M = D.bill_meta;
+  if (!M) { $("#p-bill").innerHTML = `<div class="muted">Chưa có file thu bill: bot chưa tải được file Excel thu bill từ Zalo.</div>`; return; }
+  const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
+  const cur = M.prev_month % 12 + 1, prev = M.prev_month, ins = !!M.inside, hasDa = P.some(p => p.bill && p.bill.da != null);
+  const num = (n, t, cls) => `<td class="n ${cls || ""}">${n == null ? "-" : n + ` <span class="muted">(${pc(n, t)})</span>`}</td>`;
+  const cells = x => `<td class="n"><b>${x.giao}</b></td>${num(x.da, x.giao, "ok")}${num(ins ? x.ton : x.da == null ? null : x.giao - x.da, x.giao, "bad")}
+    ${ins ? `<td class="n">${x.kbill}</td>` : ""}${num(x.cung_ky, x.giao)}${num(x.ca_thang, x.giao, ins ? "ok" : "")}${ins ? num(x.ton_truoc, x.giao, "bad") : ""}`;
+  const keys = ["giao", "da", "ton", "kbill", "cung_ky", "ca_thang", "ton_truoc"];
+  const list = P.filter(p => p.bill).sort((a,b) => b.bill.giao - a.bill.giao);
+  const sum = list.reduce((s, p) => { keys.forEach(k => { if (p.bill[k] != null) s[k] = (s[k] || 0) + p.bill[k]; }); return s; }, Object.fromEntries(keys.map(k => [k, null])));
+  $("#p-bill").innerHTML = `${hasDa ? "" : `<div class="warn">Chưa tra được tình trạng thanh toán trên Inside và file chưa điền cột "Tình trạng" nên chưa có số bill đã thu / còn tồn tháng ${cur}.</div>`}
+    <div style="overflow-x:auto"><table><thead><tr><th>KTV (cột Phân công)</th><th class="n">Bill giao T${cur}</th><th class="n">Đã thu T${cur}</th><th class="n">Còn tồn T${cur}</th>
+    ${ins ? `<th class="n">Chưa có hóa đơn T${cur}</th><th class="n">Đã thu cùng kỳ T${prev} (đến ngày ${M.day}/${prev})</th><th class="n">Đã thu T${prev} (đến nay)</th><th class="n">Còn tồn T${prev}</th>`
+          : `<th class="n">Đã TT cùng kỳ T${prev}</th><th class="n">Đã TT cả T${prev}</th>`}</tr></thead><tbody>${
+    list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${cells(p.bill)}</tr>`).join("")
+    }<tr><td><b>Cộng ${list.length} KTV</b></td>${cells(sum)}</tr></tbody></table></div>
+    <p class="muted">Danh sách hợp đồng và người thu: file ${esc(M.file)} do ${esc(M.sender)} gửi trên Zalo (${esc(M.sent)}), bot tải lúc ${esc(M.date)}. File có ${M.total} hợp đồng${M.others ? `, trong đó ${M.others} hợp đồng phân công cho người ngoài danh sách KTV` : ""}.
+    ${ins ? `Tình trạng thanh toán: inside.fpt.net → Liệt kê cước của từng hợp đồng, tra lúc ${esc(M.inside)} (mỗi ngày 1 lần từ ${D.daily_hour}h)${M.inside_err ? `; ${M.inside_err} hợp đồng không tra được, tính vào cột "Chưa có hóa đơn"` : ""}.
+      Bill T${cur} = hóa đơn cước kỳ tháng ${prev}, bill T${prev} = hóa đơn cước kỳ tháng ${(prev + 10) % 12 + 1}. Đã thu = mọi hóa đơn của kỳ đã thanh toán đủ; còn tồn = còn hóa đơn chưa thanh toán đủ. Số tháng ${prev} tính trên chính các hợp đồng giao tháng ${cur}; phần còn lại là hợp đồng không có hóa đơn kỳ đó.`
+          : `Đã thu T${cur} = dòng có điền cột "Tình trạng"; đã TT T${prev} tính theo cột "Ngày TT T${prev}" của chính các hợp đồng này.`}</p>`;
+})();
+
 // ---- Config ----
 const K = D.kpi;
 $("#p-cfg").innerHTML = `<div class="card"><h3 style="margin-top:0">KPI sức khỏe (Power BI Sức khỏe chi nhánh)</h3><table><tbody>
@@ -209,6 +257,8 @@ $("#p-cfg").innerHTML = `<div class="card"><h3 style="margin-top:0">KPI sức kh
   <tr><td>Tồn ca</td><td>${D.ton_meta ? esc(D.ton_meta.file) : "chưa có"} · xu hướng từ ${D.trend_dates.length} báo cáo (${esc(D.trend_dates.join(", "))})</td></tr>
   <tr><td>Checklist ≥ 24h</td><td>${D.chk_meta ? esc(D.chk_meta.file) + " (" + esc(D.chk_meta.date) + ")" : "chưa có"}</td></tr>
   <tr><td>Checklist lặp lần 2 / lần 3</td><td>${D.cll_meta ? esc(D.cll_meta.file) + " — " + esc(D.cll_meta.range) + ", lấy lúc " + esc(D.cll_meta.date) : "chưa có"}</td></tr>
+  <tr><td>Thu hồi thiết bị</td><td>${D.thuhoi_meta ? "fox-erp.fpt.net · Báo cáo chung · TIN/PNC — lấy lúc " + esc(D.thuhoi_meta.date) : "chưa có"}</td></tr>
+  <tr><td>Thu bill</td><td>${D.bill_meta ? "Zalo · " + esc(D.bill_meta.sender) + " · " + esc(D.bill_meta.file) + " — tải lúc " + esc(D.bill_meta.date) : "chưa có"}</td></tr>
   <tr><td>Lịch trực</td><td>${D.plan_meta ? esc(D.plan_meta.file) : "chưa có"}</td></tr></tbody></table></div>`;
 
 function showTab(t){
