@@ -796,6 +796,102 @@ def get_thuhoi():
         warn = f"Không lấy được số thu hồi mới từ fox-erp.fpt.net ({msg}). Đang dùng số liệu lúc {cache.get('fetched_at')}."
     return cache, warn
 
+BILL_CACHE = os.path.join(BASE, "bill_cache.json")
+BILL_FILE = os.path.join(BASE, "thu_bill.xlsx")
+
+
+def fetch_bill_raw(sender):
+    """Tai file Excel thu bill moi nhat ma `sender` gui tren Zalo (o tim kiem > tab File) ve BILL_FILE.
+    Tra ve (ten file, ngay gui theo Zalo, cac dong cua sheet dau)."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        ctx = p.chromium.connect_over_cdp(CDP_URL).contexts[0]
+        pg = next((x for x in ctx.pages if "chat.zalo.me" in x.url), None)
+        if pg is None:
+            raise RuntimeError("chưa mở Zalo trong Chrome bot")
+        s = pg.locator("#contact-search-input")
+        try:
+            s.click()
+            s.fill("")
+            s.type("xlsx", delay=40)
+            pg.wait_for_timeout(2500)
+            pg.get_by_text("File", exact=True).first.click()
+            pg.wait_for_timeout(3500)
+            items = pg.locator(".search-result-file").filter(has=pg.locator(f".search-result-file__file-size[title$='- {sender}']"))
+            for i in range(min(items.count(), 3)):  # Zalo xep file moi nhat len dau
+                it = items.nth(i)
+                info = [t.strip() for t in it.inner_text().split("\n") if t.strip()]
+                it.hover()
+                with pg.expect_download(timeout=30000) as d:
+                    it.locator("[icon='icon-solid-download']").first.click()
+                d.value.save_as(BILL_FILE)
+                rows = next(iter(read_sheets(BILL_FILE).values()), [])
+                if rows and "Phân công" in rows[0] and any(re.match(r"Ngày TT T\d+", k) for k in rows[0]):
+                    return d.value.suggested_filename, info[-1] if info else "", rows
+            raise RuntimeError(f"không thấy file thu bill của {sender} trên Zalo")
+        finally:
+            try:  # dong o tim kiem de bot canh bao dung lai trang Zalo nhu cu
+                pg.get_by_text("Đóng", exact=True).first.click(timeout=3000)
+            except Exception:
+                pass
+
+
+def get_bill(sender):
+    """(cache, warn): danh sach bill giao trong thang tu file Excel tren Zalo; moi ngay tai 1 lan tu 7h.
+    cache["rows"] = [[tai khoan duoc phan cong, ngay thanh toan thang truoc, tinh trang], ...]."""
+    now = datetime.datetime.now()
+    today = now.date()
+    cache, warn = {}, None
+    if os.path.exists(BILL_CACHE):
+        try:
+            with open(BILL_CACHE, encoding="utf-8") as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {}
+    if cache.get("day") == str(today) or (cache and now.hour < 7):
+        return cache, None
+    try:
+        name, sent, rows = fetch_bill_raw(sender)
+        # Zalo ghi "Hom nay" / "Hom qua" cho file moi: doi sang ngay cu the de con dung khi dung lai cache
+        sent = {"Hôm nay": today, "Hôm qua": today - datetime.timedelta(days=1)}.get(unicodedata.normalize("NFC", sent), sent)
+        sent = sent.strftime("%d/%m/%Y") if isinstance(sent, datetime.date) else sent
+        col = next(k for k in rows[0] if re.match(r"Ngày TT T\d+", k))
+        out = []
+        for r in rows:
+            day = r.get(col)
+            out.append([str(r.get("Phân công") or "").strip().upper().split(".")[-1],
+                        int(day) if isinstance(day, (int, float)) else 0, str(r.get("Tình trạng") or "").strip()])
+        cache = {"day": str(today) if now.hour >= 7 else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "file": name, "sent": sent,
+                 "sender": sender, "prev_month": int(re.search(r"\d+", col).group()), "rows": out}
+        tmp = BILL_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(tmp, BILL_CACHE)
+    except Exception as e:
+        log(f"[LOI] thu bill: {e}")
+        msg = str(e).splitlines()[0][:150]
+        if not cache:
+            return {}, f"Không tải được file thu bill từ Zalo ({msg})."
+        warn = f"Không tải được file thu bill mới từ Zalo ({msg}). Đang dùng file tải lúc {cache.get('fetched_at')}."
+    return cache, warn
+
+
+def bill_stats(cache, day):
+    """{tai khoan: {giao, da, cung_ky, ca_thang}}: da = so dong co Tinh trang (None neu file chua dien cot nay),
+    cung_ky = so bill thanh toan thang truoc tinh den ngay `day`."""
+    has_tt = any(r[2] for r in cache.get("rows", []))
+    out = {}
+    for acc, d, tt in cache.get("rows", []):
+        x = out.setdefault(acc, {"giao": 0, "da": 0 if has_tt else None, "cung_ky": 0, "ca_thang": 0})
+        x["giao"] += 1
+        if has_tt and tt:
+            x["da"] += 1
+        if d > 0:
+            x["ca_thang"] += 1
+            if d <= day:
+                x["cung_ky"] += 1
+    return out
+
 
 def build_ton(acc_to_code):
     files = ton_files()
@@ -924,6 +1020,10 @@ def build_data():
     chk, chk_meta = build_checklist(acc_to_code)
     cll, cll_meta, cll_warn = get_cll(acc_to_code)
     th, th_warn = get_thuhoi()
+    bill, bill_warn = get_bill(kpi.get("bill_zalo") or "Dangthibaotu")
+    bill_by_acc = bill_stats(bill, today.day)
+    if bill and bill["prev_month"] % 12 + 1 != today.month:
+        bill_warn = bill_warn or f"File thu bill đang dùng ({bill['file']}) là của tháng {bill['prev_month'] % 12 + 1}, chưa có file tháng {today.month}."
     lt, lt_warn = get_lichtruc()
     pbi, pbi_warn = get_pbi(kpi["doi_truong"])
     plan, plan_meta = build_plan(codes, today.year, today.month, lt)
@@ -1014,10 +1114,11 @@ def build_data():
                     "level": (pr or {}).get("Sum(Dim_captain.level)"), "au": (pr or {}).get("measure.AU"),
                     "tk": (pr or {}).get("measure.Slg_Triển_khai"), "bt": (pr or {}).get("measure.Slg BT")} if pr else None,
             "trend": [trend[d].get(code, 0) for d in trend],
+            "bill": bill_by_acc.get((e.get("acc") or "").upper().split(".")[-1]) if e.get("acc") else None,
             "thuhoi": [m["accs"].get((e.get("acc") or "").upper(), {"tong": 0, "da": 0, "chua": 0, "ktc": 0}) if mapped else None
                        for m in th.get("months", [])],
         })
-    warns = [w for w in [mypt_warn, lt_warn, pbi_warn, cll_warn, th_warn] if w]
+    warns = [w for w in [mypt_warn, lt_warn, pbi_warn, cll_warn, th_warn, bill_warn] if w]
     if pbi:
         miss = [k["name"] for k in ktv if k["code"] not in pbi["rows"]]
         if miss:
@@ -1033,6 +1134,9 @@ def build_data():
         "year": today.year, "days": days_in_month, "kpi": {k: v for k, v in kpi.items() if k != "pbi_key"}, "people": people, "trend_dates": list(trend),
         "ton_meta": ton_meta, "chk_meta": chk_meta, "cll_meta": cll_meta, "plan_meta": plan_meta, "mypt_at": mypt.get("fetched_at"), "warns": warns,
         "pbi_at": (pbi or {}).get("fetched_at"),
+        "bill_meta": {"date": bill["fetched_at"], "file": bill["file"], "sent": bill["sent"], "sender": bill["sender"], "prev_month": bill["prev_month"],
+                      "total": len(bill["rows"]), "others": sum(v["giao"] for a, v in bill_by_acc.items()
+                                                               if a not in {(p["acc"] or "").upper().split(".")[-1] for p in people})} if bill else None,
         "thuhoi_meta": {"date": th["fetched_at"], "months": [{"label": m["label"], "range": m["range"], "partner": m["partner"]} for m in th["months"]]} if th else None, "kpi_defs": [[n, op, t, k] for n, _, op, t, k in KPI_DEFS],
     }
 

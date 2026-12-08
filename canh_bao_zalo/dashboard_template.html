@@ -52,12 +52,14 @@ svg.spark{vertical-align:middle}
  <button data-t="cal">Lịch trực / điểm danh</button>
  <button data-t="ton">Tồn ca</button>
  <button data-t="th">Thu hồi thiết bị</button>
+ <button data-t="bill">Thu bill</button>
  <button data-t="cfg">Chỉ tiêu &amp; nguồn dữ liệu</button>
 </div>
 <div class="panel on" id="p-kpi"></div>
 <div class="panel" id="p-cal"></div>
 <div class="panel" id="p-ton"></div>
 <div class="panel" id="p-th"></div>
+<div class="panel" id="p-bill"></div>
 <div class="panel" id="p-cfg"></div>
 </div>
 <script>
@@ -213,6 +215,27 @@ renderTon();
     <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ 7h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, tất cả lý do thu hồi. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho.</p>`;
 })();
 
+// ---- Thu bill ----
+(function(){
+  const M = D.bill_meta;
+  if (!M) { $("#p-bill").innerHTML = `<div class="muted">Chưa có file thu bill: bot chưa tải được file Excel thu bill từ Zalo.</div>`; return; }
+  const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
+  const cur = M.prev_month % 12 + 1, hasDa = P.some(p => p.bill && p.bill.da != null);
+  const cells = x => !x ? `<td class="n" colspan="5">-</td>` : `<td class="n"><b>${x.giao}</b></td>
+    <td class="n ok">${x.da == null ? "-" : x.da + ` <span class="muted">(${pc(x.da, x.giao)})</span>`}</td>
+    <td class="n bad">${x.da == null ? "-" : (x.giao - x.da) + ` <span class="muted">(${pc(x.giao - x.da, x.giao)})</span>`}</td>
+    <td class="n">${x.cung_ky} <span class="muted">(${pc(x.cung_ky, x.giao)})</span></td>
+    <td class="n">${x.ca_thang} <span class="muted">(${pc(x.ca_thang, x.giao)})</span></td>`;
+  const list = P.filter(p => p.bill).sort((a,b) => b.bill.giao - a.bill.giao);
+  const sum = list.reduce((s, p) => { ["giao","cung_ky","ca_thang"].forEach(k => s[k] += p.bill[k]); if (hasDa) s.da += p.bill.da; return s; }, {giao:0, da: hasDa ? 0 : null, cung_ky:0, ca_thang:0});
+  $("#p-bill").innerHTML = `${hasDa ? "" : `<div class="warn">File chưa điền cột "Tình trạng" nên chưa có số bill đã thu / còn tồn tháng ${cur}.</div>`}
+    <div style="overflow-x:auto"><table><thead><tr><th>KTV (cột Phân công)</th><th class="n">Bill giao T${cur}</th><th class="n">Đã thu T${cur}</th><th class="n">Còn tồn T${cur}</th>
+    <th class="n">Đã TT cùng kỳ T${M.prev_month} (đến ngày ${D.today})</th><th class="n">Đã TT cả T${M.prev_month}</th></tr></thead><tbody>${
+    list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${cells(p.bill)}</tr>`).join("")
+    }<tr><td><b>Cộng ${list.length} KTV</b></td>${cells(sum)}</tr></tbody></table></div>
+    <p class="muted">Nguồn: file ${esc(M.file)} do ${esc(M.sender)} gửi trên Zalo (${esc(M.sent)}), bot tải lúc ${esc(M.date)} (mỗi ngày 1 lần từ 7h; số chỉ đổi khi có file mới). File có ${M.total} hợp đồng${M.others ? `, trong đó ${M.others} hợp đồng phân công cho người ngoài danh sách KTV` : ""}. Đã thu T${cur} = dòng có điền cột "Tình trạng"; đã TT T${M.prev_month} tính theo cột "Ngày TT T${M.prev_month}" của chính các hợp đồng này.</p>`;
+})();
+
 // ---- Config ----
 const K = D.kpi;
 $("#p-cfg").innerHTML = `<div class="card"><h3 style="margin-top:0">KPI sức khỏe (Power BI Sức khỏe chi nhánh)</h3><table><tbody>
@@ -232,6 +255,7 @@ $("#p-cfg").innerHTML = `<div class="card"><h3 style="margin-top:0">KPI sức kh
   <tr><td>Checklist ≥ 24h</td><td>${D.chk_meta ? esc(D.chk_meta.file) + " (" + esc(D.chk_meta.date) + ")" : "chưa có"}</td></tr>
   <tr><td>Checklist lặp lần 2 / lần 3</td><td>${D.cll_meta ? esc(D.cll_meta.file) + " — " + esc(D.cll_meta.range) + ", lấy lúc " + esc(D.cll_meta.date) : "chưa có"}</td></tr>
   <tr><td>Thu hồi thiết bị</td><td>${D.thuhoi_meta ? "fox-erp.fpt.net · Báo cáo chung · TIN/PNC — lấy lúc " + esc(D.thuhoi_meta.date) : "chưa có"}</td></tr>
+  <tr><td>Thu bill</td><td>${D.bill_meta ? "Zalo · " + esc(D.bill_meta.sender) + " · " + esc(D.bill_meta.file) + " — tải lúc " + esc(D.bill_meta.date) : "chưa có"}</td></tr>
   <tr><td>Lịch trực</td><td>${D.plan_meta ? esc(D.plan_meta.file) : "chưa có"}</td></tr></tbody></table></div>`;
 
 function showTab(t){
