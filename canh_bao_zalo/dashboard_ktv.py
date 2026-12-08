@@ -632,6 +632,7 @@ def get_cll(acc_to_code):
 
 TH_CACHE = os.path.join(BASE, "thuhoi_cache.json")
 TH_URL = "https://fox-erp.fpt.net/resource/recall/general-report"
+TH_APP = "https://fox-erp.fpt.net/app/supply-chain"
 TH_FILTER = [("Vùng", "06.Khánh Hòa"), ("Tỉnh", "Khánh Hòa"), ("Đối tác", "Phuong Nam KHA-01"), ("Quản lý KPI", "Có")]
 TH_TABLE = """() => [...document.querySelectorAll('table')].filter(t => t.getBoundingClientRect().width > 0)
     .flatMap(t => [...t.rows].map(r => [...r.cells].map(c => c.innerText.trim().replace(/\\s+/g, ' '))))"""
@@ -645,19 +646,29 @@ def fetch_thuhoi_raw(ranges):
         ctx = p.chromium.connect_over_cdp(CDP_URL).contexts[0]
         pg = ctx.new_page()
         try:
-            pg.goto(TH_URL, wait_until="domcontentloaded", timeout=60000)
+            # mo thang TH_URL thi bi day ve trang chu: phai vao ung dung roi doi khung noi dung sang bao cao
+            pg.goto(TH_APP, wait_until="domcontentloaded", timeout=60000)
+            fr = None
+            for _ in range(30):
+                pg.wait_for_timeout(1000)
+                fr = next((x for x in pg.frames if "fox-erp.fpt.net/resource/" in x.url), None)
+                if fr:
+                    break
+            if fr is None:
+                raise RuntimeError("chưa đăng nhập fox-erp.fpt.net trong Chrome bot")
+            fr.goto(TH_URL, wait_until="domcontentloaded", timeout=60000)
 
             def field(label):
-                return pg.locator(".rz-form-field", has=pg.locator("label", has_text=label)).first
+                return fr.locator(".rz-form-field", has=fr.locator("label", has_text=label)).first
 
             try:
                 field("Vùng").wait_for(state="visible", timeout=30000)
             except Exception:
-                raise RuntimeError("chưa đăng nhập fox-erp.fpt.net trong Chrome bot")
+                raise RuntimeError("không mở được báo cáo thu hồi trên fox-erp.fpt.net")
             pg.wait_for_timeout(3000)
 
             def is_open(pid):
-                return pg.evaluate("id => { const e = document.getElementById('popup-' + id); return !!e && e.getBoundingClientRect().width > 0; }", pid)
+                return fr.evaluate("id => { const e = document.getElementById('popup-' + id); return !!e && e.getBoundingClientRect().width > 0; }", pid)
 
             def toggle(d, pid, want):
                 for _ in range(4):
@@ -671,7 +682,7 @@ def fetch_thuhoi_raw(ranges):
                 d = field(label).locator(".rz-dropdown").first
                 pid = d.get_attribute("id")
                 toggle(d, pid, True)
-                pop = pg.locator("#popup-" + pid)
+                pop = fr.locator("#popup-" + pid)
                 idx = pop.evaluate("(e, t) => [...e.querySelectorAll('li')].findIndex(l => l.innerText.normalize('NFC').trim() === t)", text)
                 if idx < 0:
                     raise RuntimeError(f"ô lọc {label} không có lựa chọn {text}")
@@ -687,7 +698,7 @@ def fetch_thuhoi_raw(ranges):
                 raise RuntimeError(f"không chọn được {label} = {text} (đang là '{got}')")
 
             def tab(name):
-                pg.locator(".rz-tabview-nav li").filter(has_text=name).first.click()
+                fr.locator(".rz-tabview-nav li").filter(has_text=name).first.click()
                 pg.wait_for_timeout(3000)
 
             for label, text in TH_FILTER:
@@ -704,29 +715,29 @@ def fetch_thuhoi_raw(ranges):
                         raise RuntimeError(f"không đặt được {label} = {val}")
                 tab("Báo cáo chung")  # doi tab de xoa bang cua lan truoc
                 tab("TIN/PNC")
-                pg.get_by_role("button", name="Xem danh sách").click()
+                fr.get_by_role("button", name="Xem danh sách").click()
                 rows = []
                 for i in range(90):
                     pg.wait_for_timeout(1000)
-                    rows = pg.evaluate(TH_TABLE)
+                    rows = fr.evaluate(TH_TABLE)
                     # bang trong ("No records") hien ngay khi doi tab, chi tin sau 30 giay
                     if any(len(r) == 9 and r[0].startswith("06.") for r in rows) or (i >= 30 and any("No records" in " ".join(r) for r in rows)):
                         break
                 else:
                     raise RuntimeError("báo cáo thu hồi không trả kết quả")
                 for _ in range(5):
-                    n = pg.evaluate("""() => { let n = 0; document.querySelectorAll('tr .rz-row-toggler').forEach(e => {
+                    n = fr.evaluate("""() => { let n = 0; document.querySelectorAll('tr .rz-row-toggler').forEach(e => {
                         if (e.getBoundingClientRect().width > 0 && /right/.test(e.className)) { e.click(); n++; } }); return n; }""")
                     if not n:
                         break
                     last = -1
                     for _ in range(30):
                         pg.wait_for_timeout(1500)
-                        cur = len(pg.evaluate(TH_TABLE))
+                        cur = len(fr.evaluate(TH_TABLE))
                         if cur == last:
                             break
                         last = cur
-                out.append(pg.evaluate(TH_TABLE))
+                out.append(fr.evaluate(TH_TABLE))
             return out
         finally:
             pg.close()
