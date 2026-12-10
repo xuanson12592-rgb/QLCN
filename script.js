@@ -30,15 +30,28 @@ const REPORT_COLUMNS = [
     "Trạng thái chăm sóc"
 ];
 
-const GVIZ_URL = "https://docs.google.com/spreadsheets/d/1W2JbsnZr3fJTihZMro70HMhUWm1cYYSt5s26MVdwSHc/gviz/tq?tqx=out:json&sheet=BC";
+const SHEET_ID = "1W2JbsnZr3fJTihZMro70HMhUWm1cYYSt5s26MVdwSHc";
+const GVIZ_BASE = "https://docs.google.com/spreadsheets/d/" + SHEET_ID + "/gviz/tq?tqx=out:json";
+const GVIZ_URL = GVIZ_BASE + "&sheet=BC";
 
 // --- Chay nap du lieu bang tay tu nut tren man hinh ---
 // Server noi bo tren may chay script (chi toi duoc khi mo web tren may do).
 const SYNC_SERVER_URL = "http://127.0.0.1:8765";
-// Dan URL Google Apps Script (deploy web app ghi co SyncTrigger) vao day
-// de nut bam hoat dong tu moi thiet bi; de "" thi chi chay tren may chu.
-const SYNC_TRIGGER_URL = "";
-const SYNC_STATUS_GVIZ = "https://docs.google.com/spreadsheets/d/1W2JbsnZr3fJTihZMro70HMhUWm1cYYSt5s26MVdwSHc/gviz/tq?tqx=out:json&sheet=SyncStatus&range=A1";
+// Dan URL Google Apps Script (code trong apps_script.gs, Deploy > Web app)
+// vao day: nut "Nap du lieu ngay" hoat dong tu moi thiet bi + du lieu
+// Import thang T/T- ghi thang len sheet cho moi nguoi cung xem.
+// De "" thi nut bam chi chay tren may chu + import chi luu localStorage.
+const APPS_SCRIPT_URL = "";
+// Phai giong SECRET_TOKEN trong apps_script.gs.
+const SHEET_API_TOKEN = "qlcn-sync-2026";
+const SYNC_TRIGGER_URL = APPS_SCRIPT_URL
+    ? APPS_SCRIPT_URL + "?action=trigger&token=" + encodeURIComponent(SHEET_API_TOKEN)
+    : "";
+const SYNC_STATUS_GVIZ = GVIZ_BASE + "&sheet=SyncStatus&range=A1";
+// Cac tab du lieu import dung chung (Apps Script ghi, moi thiet bi doc)
+const ASSIGNMENT_GVIZ = GVIZ_BASE + "&sheet=PhanCong";
+const PREV_GVIZ = GVIZ_BASE + "&sheet=NgayTT_T-";
+const META_GVIZ = GVIZ_BASE + "&sheet=ImportMeta&range=A1";
 let syncPollTimer = null;
 
 let currentUser = null;
@@ -54,6 +67,15 @@ let assignmentImport = null;   // {fileName, importedAt, map: {HD: {collector, d
 
 const PREV_STORAGE_KEY = "qlcn_prevmonth_import_v1";
 let prevMonthImport = null;    // {fileName, importedAt, map: {HD: {prevDay, prevDate}}}
+
+// Du lieu import ghi tren Google Sheet qua Apps Script — dung chung cho
+// moi tai khoan/thiet bi. Ban local (tren) uu tien neu vua import.
+let sharedAssignment = null;
+let sharedPrevMonth = null;
+let sharedMetaStamp = "";    // JSON meta lan doc gan nhat — chi tai lai khi doi
+
+function activeAssignmentImport() { return assignmentImport || sharedAssignment; }
+function activePrevMonthImport() { return prevMonthImport || sharedPrevMonth; }
 
 // Moi tai khoan mot ngan luu import rieng tren cung trinh duyet
 function importStorageKey() {
@@ -142,11 +164,13 @@ function severityForLateDays(days) {
 // Tra ve {day, label} ngay TT thang truoc cua HD: uu tien file Import thang T-, roi cot ngay trong file Import thang T
 function importPrevInfo(hd) {
     const key = normImportHd(hd);
-    const p = prevMonthImport && prevMonthImport.map[key];
+    const pImp = activePrevMonthImport();
+    const p = pImp && pImp.map[key];
     if (p && p.prevDay != null) {
         return { day: p.prevDay, label: p.prevDate || ("Ngày " + p.prevDay) };
     }
-    const t = assignmentImport && assignmentImport.map[key];
+    const tImp = activeAssignmentImport();
+    const t = tImp && tImp.map[key];
     if (t && t.prevDay != null) {
         return { day: t.prevDay, label: "Ngày " + t.prevDay };
     }
@@ -155,8 +179,8 @@ function importPrevInfo(hd) {
 
 // Du lieu goc + anh xa phan cong tu file import (neu co)
 function effectiveData() {
-    const tMap = assignmentImport && assignmentImport.map;
-    const pMap = prevMonthImport && prevMonthImport.map;
+    const tMap = (activeAssignmentImport() || {}).map;
+    const pMap = (activePrevMonthImport() || {}).map;
     if (!tMap && !pMap) return globalData;
     const todayDay = new Date().getDate();
     return globalData.map(item => {
@@ -237,20 +261,45 @@ function renderStatusLine(elId, importObj, onClear) {
     }
     const count = Object.keys(importObj.map).length;
     const d = new Date(importObj.importedAt);
-    const when = `${d.toLocaleDateString("vi-VN")} ${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
+    const when = isNaN(d)
+        ? ""
+        : ` — ${d.toLocaleDateString("vi-VN")} ${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
+    const sharedTag = importObj.shared
+        ? ' <span title="Dữ liệu dùng chung trên Google Sheet — mọi nhân sự đều thấy">☁️</span>'
+        : "";
+    // Du lieu dung chung chi admin moi xoa duoc (xoa tren sheet)
+    const canClear = !importObj.shared || isAdminUser();
     el.hidden = false;
-    el.innerHTML = `📄 ${escapeHtml(importObj.fileName)} — ${count.toLocaleString("vi-VN")} HĐ — ${when} <a class="import-clear-link" title="Xóa dữ liệu đã import">Xóa</a>`;
-    el.querySelector(".import-clear-link").addEventListener("click", onClear);
+    el.innerHTML = `📄 ${escapeHtml(importObj.fileName)} — ${count.toLocaleString("vi-VN")} HĐ${when}${sharedTag}`
+        + (canClear ? ' <a class="import-clear-link" title="Xóa dữ liệu đã import">Xóa</a>' : "");
+    if (canClear) {
+        el.querySelector(".import-clear-link").addEventListener("click", onClear);
+    }
 }
 
 function renderImportStatus() {
-    renderStatusLine("import-status", assignmentImport, clearAssignmentImport);
-    renderStatusLine("import-status-prev", prevMonthImport, clearPrevMonthImport);
+    renderStatusLine("import-status", activeAssignmentImport(), clearAssignmentImport);
+    renderStatusLine("import-status-prev", activePrevMonthImport(), clearPrevMonthImport);
+}
+
+// Xoa tab dung chung tren sheet (chi admin) — no-cors, khong can doc phan hoi
+function postClearToSheet(type) {
+    fetch(APPS_SCRIPT_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ token: SHEET_API_TOKEN, type: "clear_" + type }),
+    }).catch(() => {});
 }
 
 function clearAssignmentImport() {
     assignmentImport = null;
     localStorage.removeItem(importStorageKey());
+    if (sharedAssignment && isAdminUser() && APPS_SCRIPT_URL) {
+        sharedAssignment = null;
+        sharedMetaStamp = "";
+        postClearToSheet("assignment");
+    }
     renderImportStatus();
     if (globalData.length) {
         populateDropdowns(effectiveData());
@@ -261,6 +310,11 @@ function clearAssignmentImport() {
 function clearPrevMonthImport() {
     prevMonthImport = null;
     localStorage.removeItem(prevMonthStorageKey());
+    if (sharedPrevMonth && isAdminUser() && APPS_SCRIPT_URL) {
+        sharedPrevMonth = null;
+        sharedMetaStamp = "";
+        postClearToSheet("prevMonth");
+    }
     renderImportStatus();
     if (globalData.length) {
         populateDropdowns(effectiveData());
@@ -305,8 +359,7 @@ function saveTemplateXlsx(headers, rows, filename, sheetName) {
     URL.revokeObjectURL(a.href);
 }
 
-async function handleImportFile(file) {
-    const rows2d = await parseImportRows(file);
+function buildAssignmentMap(rows2d) {
     const loc = findImportColumns(rows2d);
     const map = {};
     let withPrevDay = 0;
@@ -322,6 +375,39 @@ async function handleImportFile(file) {
             prevDay,
         };
     }
+    return { map, withPrevDay };
+}
+
+// Gui du lieu import len Google Sheet qua Apps Script (no-cors: gui duoc nhung
+// khong doc duoc phan hoi — xac nhan lai bang meta tren sheet sau vai giay).
+async function pushImportToSheet(type, fileName, importedAt, rows) {
+    try {
+        await fetch(APPS_SCRIPT_URL, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ token: SHEET_API_TOKEN, type, fileName, importedAt, rows }),
+            signal: abortAfter(30000),
+        });
+    } catch (e) {
+        return "\n⚠ Không gửi được lên Google Sheet (" + e.message + ") — dữ liệu chỉ lưu trên trình duyệt này.";
+    }
+    const confirmed = await waitMetaStamp(type, importedAt, 6, 4000);
+    if (confirmed) {
+        sharedMetaStamp = "";
+        await refreshSharedImports();
+        if (globalData.length) {
+            populateDropdowns(effectiveData());
+            executeFilter();
+        }
+        return "\n☁️ Đã đồng bộ lên Google Sheet — mọi nhân sự mở web đều thấy.";
+    }
+    return "\n⏳ Đã gửi lệnh ghi lên Google Sheet — chưa xác nhận được, kiểm tra lại sau ~1 phút.";
+}
+
+async function handleImportFile(file) {
+    const rows2d = await parseImportRows(file);
+    const { map, withPrevDay } = buildAssignmentMap(rows2d);
     const total = Object.keys(map).length;
     if (total === 0) {
         throw new Error("Không đọc được hợp đồng nào. File cần có cột: Số HĐ, Nhân viên thu, Nhân sự DVKH (và Ngày thanh toán T- nếu có).");
@@ -336,7 +422,15 @@ async function handleImportFile(file) {
     const dateNote = withPrevDay
         ? `\n${withPrevDay.toLocaleString("vi-VN")} HĐ có ngày thanh toán T- → đã tính lại số ngày trễ.`
         : "\nKhông thấy cột Ngày thanh toán T- — giữ nguyên số ngày trễ từ hệ thống.";
-    alert(`Đã import ${total.toLocaleString("vi-VN")} hợp đồng phân công tháng T từ file "${file.name}".` + dateNote);
+    let syncNote = "";
+    if (APPS_SCRIPT_URL && isAdminUser()) {
+        const rows = Object.entries(map).map(([hd, m]) =>
+            [hd, m.collector, m.dvkh, m.prevDay == null ? "" : m.prevDay]);
+        syncNote = await pushImportToSheet("assignment", file.name, assignmentImport.importedAt, rows);
+    } else if (APPS_SCRIPT_URL) {
+        syncNote = "\n⚠ Chỉ lưu trên trình duyệt này — cần đăng nhập admin để đồng bộ lên web cho mọi người.";
+    }
+    alert(`Đã import ${total.toLocaleString("vi-VN")} hợp đồng phân công tháng T từ file "${file.name}".` + dateNote + syncNote);
 }
 
 // File thang T-: chi can So HD + Ngay thanh toan
@@ -357,8 +451,7 @@ function findPrevMonthColumns(rows2d) {
     return { headerRow: looksLikeData ? -1 : 0, hd: 0, date: 1 };
 }
 
-async function handlePrevMonthFile(file) {
-    const rows2d = await parseImportRows(file);
+function buildPrevMonthMap(rows2d) {
     const loc = findPrevMonthColumns(rows2d);
     const map = {};
     for (let r = loc.headerRow + 1; r < rows2d.length; r++) {
@@ -373,6 +466,12 @@ async function handlePrevMonthFile(file) {
             : String(raw).trim();
         map[hd] = { prevDay, prevDate };
     }
+    return map;
+}
+
+async function handlePrevMonthFile(file) {
+    const rows2d = await parseImportRows(file);
+    const map = buildPrevMonthMap(rows2d);
     const total = Object.keys(map).length;
     if (total === 0) {
         throw new Error("Không đọc được ngày thanh toán nào. File tháng T- cần có cột: Số HĐ | Ngày thanh toán.");
@@ -384,7 +483,108 @@ async function handlePrevMonthFile(file) {
         populateDropdowns(effectiveData());
         executeFilter();
     }
-    alert(`Đã import ngày thanh toán T- cho ${total.toLocaleString("vi-VN")} hợp đồng từ file "${file.name}".\nSố ngày trễ sẽ tính lại theo ngày KH đã trả tháng trước.`);
+    let syncNote = "";
+    if (APPS_SCRIPT_URL && isAdminUser()) {
+        const rows = Object.entries(map).map(([hd, m]) => [hd, m.prevDate || String(m.prevDay)]);
+        syncNote = await pushImportToSheet("prevMonth", file.name, prevMonthImport.importedAt, rows);
+    } else if (APPS_SCRIPT_URL) {
+        syncNote = "\n⚠ Chỉ lưu trên trình duyệt này — cần đăng nhập admin để đồng bộ lên web cho mọi người.";
+    }
+    alert(`Đã import ngày thanh toán T- cho ${total.toLocaleString("vi-VN")} hợp đồng từ file "${file.name}".\nSố ngày trễ sẽ tính lại theo ngày KH đã trả tháng trước.` + syncNote);
+}
+
+// Doc JSON o A1 cua tab ImportMeta ({assignment:{fileName,importedAt},prevMonth:{...}})
+async function fetchImportMeta() {
+    const res = await fetch(META_GVIZ + "&t=" + Date.now(), { signal: abortAfter(8000) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return parseSyncStatusCell(text);
+}
+
+// Doc mot tab gviz -> mang 2 chieu giong sheet_to_json(header:1)
+async function fetchGvizRows2d(url) {
+    const res = await fetch(url + "&t=" + Date.now(), { signal: abortAfter(15000) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const start = text.indexOf("{"), end = text.lastIndexOf("}");
+    if (start === -1 || end === -1) return null;
+    const payload = JSON.parse(text.slice(start, end + 1));
+    if (payload.status !== "ok" || !payload.table) return null;
+    return (payload.table.rows || []).map(row => (row.c || []).map(cell => gvizCell(cell)));
+}
+
+// Cho meta tren sheet cap nhat toi importedAt vua gui (xac nhan Apps Script da ghi)
+async function waitMetaStamp(type, importedAt, tries, delayMs) {
+    for (let i = 0; i < tries; i++) {
+        const meta = await fetchImportMeta().catch(() => null);
+        if (meta && meta[type] && meta[type].importedAt === importedAt) return true;
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+    return false;
+}
+
+// Doc tab PhanCong + NgayTT_T- dung chung tren sheet — chi tai lai khi meta doi.
+// Goi sau dang nhap va moi chu ky loadReport (~1 phut).
+async function refreshSharedImports() {
+    if (!APPS_SCRIPT_URL) return;
+    let meta;
+    try {
+        meta = await fetchImportMeta();
+    } catch (e) {
+        return;
+    }
+    const stamp = JSON.stringify(meta || {});
+    if (stamp === sharedMetaStamp) return;
+
+    const tMeta = meta && meta.assignment;
+    const pMeta = meta && meta.prevMonth;
+    const [tRows, pRows] = await Promise.all([
+        tMeta ? fetchGvizRows2d(ASSIGNMENT_GVIZ).catch(() => null) : Promise.resolve(null),
+        pMeta ? fetchGvizRows2d(PREV_GVIZ).catch(() => null) : Promise.resolve(null),
+    ]);
+    if ((tMeta && !tRows) || (pMeta && !pRows)) return;   // loi mang — thu lai ky sau
+
+    try {
+        sharedMetaStamp = stamp;
+        sharedAssignment = null;
+        if (tRows && tRows.length > 1) {
+            const { map } = buildAssignmentMap(tRows);
+            if (Object.keys(map).length) {
+                sharedAssignment = {
+                    fileName: (tMeta && tMeta.fileName) || "Google Sheet",
+                    importedAt: tMeta && tMeta.importedAt,
+                    map,
+                    shared: true,
+                };
+            }
+        }
+        sharedPrevMonth = null;
+        if (pRows && pRows.length > 1) {
+            const map = buildPrevMonthMap(pRows);
+            if (Object.keys(map).length) {
+                sharedPrevMonth = {
+                    fileName: (pMeta && pMeta.fileName) || "Google Sheet",
+                    importedAt: pMeta && pMeta.importedAt,
+                    map,
+                    shared: true,
+                };
+            }
+        }
+    } catch (e) {
+        return;
+    }
+    // Ban local cu hon ban dung chung -> bo de tranh hien thi du lieu loi thoi
+    if (sharedAssignment && assignmentImport
+        && new Date(sharedAssignment.importedAt) >= new Date(assignmentImport.importedAt)) {
+        assignmentImport = null;
+        localStorage.removeItem(importStorageKey());
+    }
+    if (sharedPrevMonth && prevMonthImport
+        && new Date(sharedPrevMonth.importedAt) >= new Date(prevMonthImport.importedAt)) {
+        prevMonthImport = null;
+        localStorage.removeItem(prevMonthStorageKey());
+    }
+    renderImportStatus();
 }
 
 function escapeHtml(value) {
@@ -717,6 +917,9 @@ function handleLogout() {
     globalData = [];
     assignmentImport = null;
     prevMonthImport = null;
+    sharedAssignment = null;
+    sharedPrevMonth = null;
+    sharedMetaStamp = "";
     renderImportStatus();
     setActiveReportTab("summary");
     const syncBox = document.getElementById("sync-box");
@@ -742,6 +945,7 @@ async function loadReport(applySelectedFilters = false) {
 
     try {
         globalData = await fetchGoogleSheetRows();
+        await refreshSharedImports();
         populateDropdowns(effectiveData());
         if (applySelectedFilters) {
             appliedFilters = {
@@ -955,7 +1159,7 @@ function renderSummary(data) {
         }
     };
 
-    const importMap = assignmentImport && assignmentImport.map;
+    const importMap = (activeAssignmentImport() || {}).map;
     if (importMap) {
         // Danh sach phan cong thang moi lay tu file import:
         // HĐ co trong import ma khong con trong du lieu ton => "Đã thanh toán"
