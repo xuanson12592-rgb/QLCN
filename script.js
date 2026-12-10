@@ -428,7 +428,7 @@ async function handleImportFile(file) {
             [hd, m.collector, m.dvkh, m.prevDay == null ? "" : m.prevDay]);
         syncNote = await pushImportToSheet("assignment", file.name, assignmentImport.importedAt, rows);
     } else if (APPS_SCRIPT_URL) {
-        syncNote = "\n⚠ Chỉ lưu trên trình duyệt này — cần đăng nhập admin để đồng bộ lên web cho mọi người.";
+        syncNote = "\n📌 Dữ liệu chỉ áp dụng cho tài khoản này trên trình duyệt này — chỉ admin mới đồng bộ lên web cho tất cả mọi người.";
     }
     alert(`Đã import ${total.toLocaleString("vi-VN")} hợp đồng phân công tháng T từ file "${file.name}".` + dateNote + syncNote);
 }
@@ -488,7 +488,7 @@ async function handlePrevMonthFile(file) {
         const rows = Object.entries(map).map(([hd, m]) => [hd, m.prevDate || String(m.prevDay)]);
         syncNote = await pushImportToSheet("prevMonth", file.name, prevMonthImport.importedAt, rows);
     } else if (APPS_SCRIPT_URL) {
-        syncNote = "\n⚠ Chỉ lưu trên trình duyệt này — cần đăng nhập admin để đồng bộ lên web cho mọi người.";
+        syncNote = "\n📌 Dữ liệu chỉ áp dụng cho tài khoản này trên trình duyệt này — chỉ admin mới đồng bộ lên web cho tất cả mọi người.";
     }
     alert(`Đã import ngày thanh toán T- cho ${total.toLocaleString("vi-VN")} hợp đồng từ file "${file.name}".\nSố ngày trễ sẽ tính lại theo ngày KH đã trả tháng trước.` + syncNote);
 }
