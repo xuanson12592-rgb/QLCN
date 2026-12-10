@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Mini HTTP trigger cho QLCN: nut tren web chay run_daily.sh bang tay.
+"""Mini HTTP trigger + import API cho QLCN.
 
-Chi lang nghe tren 127.0.0.1:8765 — duoc goi tu trinh duyet mo TREN MAY NAY.
+Lang nghe tren 127.0.0.1:8765 — duoc goi tu trinh duyet mo TREN MAY NAY hoac
+tu moi thiet bi qua tunnel cong khai (tunnel_keep.sh -> Config!A1 tren sheet).
 Co xu ly preflight OPTIONS + header Access-Control-Allow-Private-Network
 de trang https (congno.click) goi duoc vao localhost (Chrome Private Network
 Access). Chay nen qua cron @reboot.
 
 Endpoints:
   POST /run-sync?who=<user>   -> chay run_daily.sh (bo qua neu dang chay)
+  POST /import        {token,type,fileName,importedAt,rows} -> ghi tab PhanCong/NgayTT_T-
+  POST /import-clear  {token,type}                          -> xoa tab do
   GET  /sync-status           -> trang thai lan chay + running + log tail
   GET  /healthz               -> kiem tra song
 """
@@ -24,6 +27,30 @@ STATUS_FILE = os.path.join(BASE_DIR, "sync_status.json")
 LOG_FILE = os.path.join(BASE_DIR, "cron.log")
 PORT = 8765
 RUNNING_PATTERN = "fetch_report.py|auto_sync.py"
+MAX_BODY = 20 * 1024 * 1024
+
+IMPORT_TABS = {
+    "assignment": (
+        "PhanCong",
+        ["Số HĐ", "Nhân viên thu", "Nhân sự DVKH", "Ngày thanh toán T-"],
+    ),
+    "prevMonth": ("NgayTT_T-", ["Số HĐ", "Ngày thanh toán T-"]),
+}
+META_TAB = "ImportMeta"
+
+
+def load_env_file():
+    env = {}
+    try:
+        with open(os.path.join(BASE_DIR, ".env"), encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    env[key.strip()] = value.strip()
+    except Exception:
+        pass
+    return env
 
 
 def is_running():
@@ -49,6 +76,71 @@ def log_tail(lines=8):
             return fh.read().splitlines()[-lines:]
     except Exception:
         return []
+
+
+def sheet_client():
+    import gspread
+
+    env = load_env_file()
+    sheet_id = env.get("GOOGLE_SHEET_ID", "").strip()
+    client = gspread.service_account(
+        filename=os.path.join(BASE_DIR, "credentials.json")
+    )
+    return client.open_by_key(sheet_id)
+
+
+def get_or_create_ws(ss, name):
+    import gspread
+
+    try:
+        return ss.worksheet(name)
+    except gspread.WorksheetNotFound:
+        return ss.add_worksheet(title=name, rows=200, cols=10)
+
+
+def write_meta(ss, key, value):
+    ws = get_or_create_ws(ss, META_TAB)
+    try:
+        meta = json.loads(ws.acell("A1").value or "{}")
+    except Exception:
+        meta = {}
+    if value:
+        meta[key] = value
+    else:
+        meta.pop(key, None)
+    ws.update(values=[[json.dumps(meta, ensure_ascii=False)]], range_name="A1")
+
+
+def sheet_import(body):
+    itype = body.get("type")
+    if itype not in IMPORT_TABS:
+        raise ValueError("type khong hop le")
+    name, headers = IMPORT_TABS[itype]
+    rows = body.get("rows") or []
+    data = [headers]
+    for r in rows:
+        cells = r if isinstance(r, list) else [r]
+        data.append(["" if c is None else str(c) for c in cells])
+    ss = sheet_client()
+    ws = get_or_create_ws(ss, name)
+    ws.clear()
+    ws.update(values=data, range_name="A1")
+    write_meta(ss, itype, {
+        "fileName": str(body.get("fileName") or ""),
+        "importedAt": str(body.get("importedAt") or ""),
+        "total": len(rows),
+    })
+    return {"written": len(rows)}
+
+
+def sheet_clear(body):
+    itype = body.get("type")
+    if itype not in IMPORT_TABS:
+        raise ValueError("type khong hop le")
+    ss = sheet_client()
+    get_or_create_ws(ss, IMPORT_TABS[itype][0]).clear()
+    write_meta(ss, itype, None)
+    return {"cleared": itype}
 
 
 def start_run(who):
@@ -116,19 +208,46 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path != "/run-sync":
-            self._send(404, {"ok": False, "error": "not found"})
+        if parsed.path == "/run-sync":
+            who = urllib.parse.parse_qs(parsed.query).get("who", [""])[0][:40]
+            if is_running():
+                self._send(200, {"ok": True, "status": "already_running"})
+                return
+            try:
+                start_run(who)
+            except Exception as exc:
+                self._send(500, {"ok": False, "error": str(exc)})
+                return
+            self._send(200, {"ok": True, "status": "started"})
             return
-        who = urllib.parse.parse_qs(parsed.query).get("who", [""])[0][:40]
-        if is_running():
-            self._send(200, {"ok": True, "status": "already_running"})
+        if parsed.path in ("/import", "/import-clear"):
+            self._handle_import(parsed.path)
+            return
+        self._send(404, {"ok": False, "error": "not found"})
+
+    def _handle_import(self, path):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            self._send(413, {"ok": False, "error": "payload rong hoac qua lon"})
             return
         try:
-            start_run(who)
+            body = json.loads(self.rfile.read(length))
+        except Exception:
+            self._send(400, {"ok": False, "error": "body khong phai JSON"})
+            return
+        token = load_env_file().get("SHEET_API_TOKEN", "")
+        if not token or body.get("token") != token:
+            self._send(403, {"ok": False, "error": "sai token"})
+            return
+        try:
+            result = sheet_import(body) if path == "/import" else sheet_clear(body)
         except Exception as exc:
             self._send(500, {"ok": False, "error": str(exc)})
             return
-        self._send(200, {"ok": True, "status": "started"})
+        self._send(200, {"ok": True, **result})
 
     def log_message(self, fmt, *args):
         return

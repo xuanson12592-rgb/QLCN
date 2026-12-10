@@ -37,22 +37,18 @@ const GVIZ_URL = GVIZ_BASE + "&sheet=BC";
 // --- Chay nap du lieu bang tay tu nut tren man hinh ---
 // Server noi bo tren may chay script (chi toi duoc khi mo web tren may do).
 const SYNC_SERVER_URL = "http://127.0.0.1:8765";
-// Dan URL Google Apps Script (code trong apps_script.gs, Deploy > Web app)
-// vao day: nut "Nap du lieu ngay" hoat dong tu moi thiet bi + du lieu
-// Import thang T/T- ghi thang len sheet cho moi nguoi cung xem.
-// De "" thi nut bam chi chay tren may chu + import chi luu localStorage.
-const APPS_SCRIPT_URL = "";
-// Phai giong SECRET_TOKEN trong apps_script.gs.
+// Token ghi len sheet qua API tren may chu (giong SHEET_API_TOKEN trong .env).
 const SHEET_API_TOKEN = "qlcn-sync-2026";
-const SYNC_TRIGGER_URL = APPS_SCRIPT_URL
-    ? APPS_SCRIPT_URL + "?action=trigger&token=" + encodeURIComponent(SHEET_API_TOKEN)
-    : "";
+// URL tunnel toi may chu — tunnel_keep.sh ghi vao Config!A1, web doc lai o day
+// de admin import/nut "Nap du lieu ngay" hoat dong tu moi thiet bi.
+const API_BASE_GVIZ = GVIZ_BASE + "&sheet=Config&range=A1";
 const SYNC_STATUS_GVIZ = GVIZ_BASE + "&sheet=SyncStatus&range=A1";
-// Cac tab du lieu import dung chung (Apps Script ghi, moi thiet bi doc)
+// Cac tab du lieu import dung chung (API tren may chu ghi, moi thiet bi doc)
 const ASSIGNMENT_GVIZ = GVIZ_BASE + "&sheet=PhanCong";
 const PREV_GVIZ = GVIZ_BASE + "&sheet=NgayTT_T-";
 const META_GVIZ = GVIZ_BASE + "&sheet=ImportMeta&range=A1";
 let syncPollTimer = null;
+let apiBaseCache = { url: "", at: 0 };
 
 let currentUser = null;
 let globalData = [];
@@ -282,20 +278,21 @@ function renderImportStatus() {
     renderStatusLine("import-status-prev", activePrevMonthImport(), clearPrevMonthImport);
 }
 
-// Xoa tab dung chung tren sheet (chi admin) — no-cors, khong can doc phan hoi
-function postClearToSheet(type) {
-    fetch(APPS_SCRIPT_URL, {
+// Xoa tab dung chung tren sheet (chi admin) qua API tren may chu
+async function postClearToSheet(type) {
+    const base = await fetchApiBase().catch(() => "");
+    if (!base) return;
+    fetch(base + "/import-clear", {
         method: "POST",
-        mode: "no-cors",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ token: SHEET_API_TOKEN, type: "clear_" + type }),
+        body: JSON.stringify({ token: SHEET_API_TOKEN, type }),
     }).catch(() => {});
 }
 
 function clearAssignmentImport() {
     assignmentImport = null;
     localStorage.removeItem(importStorageKey());
-    if (sharedAssignment && isAdminUser() && APPS_SCRIPT_URL) {
+    if (sharedAssignment && isAdminUser()) {
         sharedAssignment = null;
         sharedMetaStamp = "";
         postClearToSheet("assignment");
@@ -310,7 +307,7 @@ function clearAssignmentImport() {
 function clearPrevMonthImport() {
     prevMonthImport = null;
     localStorage.removeItem(prevMonthStorageKey());
-    if (sharedPrevMonth && isAdminUser() && APPS_SCRIPT_URL) {
+    if (sharedPrevMonth && isAdminUser()) {
         sharedPrevMonth = null;
         sharedMetaStamp = "";
         postClearToSheet("prevMonth");
@@ -378,31 +375,35 @@ function buildAssignmentMap(rows2d) {
     return { map, withPrevDay };
 }
 
-// Gui du lieu import len Google Sheet qua Apps Script (no-cors: gui duoc nhung
-// khong doc duoc phan hoi — xac nhan lai bang meta tren sheet sau vai giay).
+// Gui du lieu import len Google Sheet qua API tren may chu (URL doc tu Config!A1).
+// Server ghi sheet dong bo roi tra JSON nen co the xac nhan ngay trong phan hoi.
 async function pushImportToSheet(type, fileName, importedAt, rows) {
+    const base = await fetchApiBase().catch(() => "");
+    if (!base) {
+        return "\n⚠ Không lấy được địa chỉ máy đồng bộ (Config!A1 trống) — dữ liệu chỉ lưu trên trình duyệt này.";
+    }
     try {
-        await fetch(APPS_SCRIPT_URL, {
+        const res = await fetch(base + "/import", {
             method: "POST",
-            mode: "no-cors",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify({ token: SHEET_API_TOKEN, type, fileName, importedAt, rows }),
-            signal: abortAfter(30000),
+            signal: abortAfter(60000),
         });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !data.ok) {
+            throw new Error((data && data.error) || ("HTTP " + res.status));
+        }
     } catch (e) {
+        apiBaseCache = { url: "", at: 0 };  // URL doi thi lan sau doc lai tu sheet
         return "\n⚠ Không gửi được lên Google Sheet (" + e.message + ") — dữ liệu chỉ lưu trên trình duyệt này.";
     }
-    const confirmed = await waitMetaStamp(type, importedAt, 6, 4000);
-    if (confirmed) {
-        sharedMetaStamp = "";
-        await refreshSharedImports();
-        if (globalData.length) {
-            populateDropdowns(effectiveData());
-            executeFilter();
-        }
-        return "\n☁️ Đã đồng bộ lên Google Sheet — mọi nhân sự mở web đều thấy.";
+    sharedMetaStamp = "";
+    await refreshSharedImports();
+    if (globalData.length) {
+        populateDropdowns(effectiveData());
+        executeFilter();
     }
-    return "\n⏳ Đã gửi lệnh ghi lên Google Sheet — chưa xác nhận được, kiểm tra lại sau ~1 phút.";
+    return "\n☁️ Đã đồng bộ lên Google Sheet — mọi nhân sự mở web đều thấy.";
 }
 
 async function handleImportFile(file) {
@@ -423,11 +424,11 @@ async function handleImportFile(file) {
         ? `\n${withPrevDay.toLocaleString("vi-VN")} HĐ có ngày thanh toán T- → đã tính lại số ngày trễ.`
         : "\nKhông thấy cột Ngày thanh toán T- — giữ nguyên số ngày trễ từ hệ thống.";
     let syncNote = "";
-    if (APPS_SCRIPT_URL && isAdminUser()) {
+    if (isAdminUser()) {
         const rows = Object.entries(map).map(([hd, m]) =>
             [hd, m.collector, m.dvkh, m.prevDay == null ? "" : m.prevDay]);
         syncNote = await pushImportToSheet("assignment", file.name, assignmentImport.importedAt, rows);
-    } else if (APPS_SCRIPT_URL) {
+    } else {
         syncNote = "\n📌 Dữ liệu chỉ áp dụng cho tài khoản này trên trình duyệt này — chỉ admin mới đồng bộ lên web cho tất cả mọi người.";
     }
     alert(`Đã import ${total.toLocaleString("vi-VN")} hợp đồng phân công tháng T từ file "${file.name}".` + dateNote + syncNote);
@@ -484,10 +485,10 @@ async function handlePrevMonthFile(file) {
         executeFilter();
     }
     let syncNote = "";
-    if (APPS_SCRIPT_URL && isAdminUser()) {
+    if (isAdminUser()) {
         const rows = Object.entries(map).map(([hd, m]) => [hd, m.prevDate || String(m.prevDay)]);
         syncNote = await pushImportToSheet("prevMonth", file.name, prevMonthImport.importedAt, rows);
-    } else if (APPS_SCRIPT_URL) {
+    } else {
         syncNote = "\n📌 Dữ liệu chỉ áp dụng cho tài khoản này trên trình duyệt này — chỉ admin mới đồng bộ lên web cho tất cả mọi người.";
     }
     alert(`Đã import ngày thanh toán T- cho ${total.toLocaleString("vi-VN")} hợp đồng từ file "${file.name}".\nSố ngày trễ sẽ tính lại theo ngày KH đã trả tháng trước.` + syncNote);
@@ -513,20 +514,25 @@ async function fetchGvizRows2d(url) {
     return (payload.table.rows || []).map(row => (row.c || []).map(cell => gvizCell(cell)));
 }
 
-// Cho meta tren sheet cap nhat toi importedAt vua gui (xac nhan Apps Script da ghi)
-async function waitMetaStamp(type, importedAt, tries, delayMs) {
-    for (let i = 0; i < tries; i++) {
-        const meta = await fetchImportMeta().catch(() => null);
-        if (meta && meta[type] && meta[type].importedAt === importedAt) return true;
-        await new Promise(resolve => setTimeout(resolve, delayMs));
-    }
-    return false;
+// Doc URL API tu Config!A1 tren sheet (tunnel_keep.sh ghi lai moi khi doi).
+// Cache 5 phut de khong goi sheet lien tuc; force=true bo qua cache.
+async function fetchApiBase(force) {
+    const fresh = apiBaseCache.url && Date.now() - apiBaseCache.at < 5 * 60 * 1000;
+    if (fresh && !force) return apiBaseCache.url;
+    try {
+        const res = await fetch(API_BASE_GVIZ + "&t=" + Date.now(), { signal: abortAfter(8000) });
+        if (!res.ok) return apiBaseCache.url;
+        const url = parseGvizFirstCell(await res.text()).trim();
+        if (/^https:\/\/[^/\s]+/.test(url)) {
+            apiBaseCache = { url, at: Date.now() };
+        }
+    } catch (e) { /* mang cham: giu cache cu */ }
+    return apiBaseCache.url;
 }
 
 // Doc tab PhanCong + NgayTT_T- dung chung tren sheet — chi tai lai khi meta doi.
 // Goi sau dang nhap va moi chu ky loadReport (~1 phut).
 async function refreshSharedImports() {
-    if (!APPS_SCRIPT_URL) return;
     let meta;
     try {
         meta = await fetchImportMeta();
@@ -742,16 +748,27 @@ function describeSyncStatus(s) {
     return "";
 }
 
-function parseSyncStatusCell(text) {
-    if (!text) return null;
+// Doc o A1 dau tien cua mot tab gviz -> chuoi tho (khong parse JSON).
+function parseGvizFirstCell(text) {
+    if (!text) return "";
     const start = text.indexOf("{"), end = text.lastIndexOf("}");
-    if (start === -1 || end === -1) return null;
+    if (start === -1 || end === -1) return "";
     try {
         const payload = JSON.parse(text.slice(start, end + 1));
         const raw = payload && payload.table && payload.table.rows
             && payload.table.rows[0] && payload.table.rows[0].c
             && payload.table.rows[0].c[0] && payload.table.rows[0].c[0].v;
-        return raw ? JSON.parse(raw) : null;
+        return raw == null ? "" : String(raw);
+    } catch (e) {
+        return "";
+    }
+}
+
+function parseSyncStatusCell(text) {
+    const raw = parseGvizFirstCell(text);
+    if (!raw) return null;
+    try {
+        return JSON.parse(raw);
     } catch (e) {
         return null;
     }
@@ -784,16 +801,22 @@ async function runSyncNow() {
         }
     } catch (e) { /* server noi bo khong chay hoac dang o thiet bi khac */ }
 
-    // 2) Thiet bi khac: ghi co SyncTrigger qua Apps Script, may doc moi phut
-    if (SYNC_TRIGGER_URL) {
+    // 2) Thiet bi khac: goi /run-sync qua tunnel (URL doc tu Config!A1)
+    const base = await fetchApiBase(true).catch(() => "");
+    if (base) {
         try {
-            await fetch(
-                SYNC_TRIGGER_URL + "&who=" + encodeURIComponent(currentUser.username),
-                { mode: "no-cors", signal: abortAfter(8000) }
+            const res = await fetch(
+                base + "/run-sync?who=" + encodeURIComponent(currentUser.username),
+                { method: "POST", signal: abortAfter(15000) }
             );
-            setSyncStatus("Đã gửi lệnh — hệ thống sẽ chạy trong ~1-2 phút.");
-            pollSyncSheet(0);
-            return;
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.ok) {
+                setSyncStatus(data.status === "already_running"
+                    ? "⏳ Tiến trình đang chạy sẵn — chờ xong…"
+                    : "⏳ Đã bắt đầu chạy nạp dữ liệu…");
+                pollSyncSheet(0);
+                return;
+            }
         } catch (e) { /* roi xuong bao loi */ }
     }
 
