@@ -779,7 +779,8 @@ def get_thuhoi():
     prev_end = today.replace(day=1) - datetime.timedelta(days=1)
     spans = [(prev_end.replace(day=1), prev_end), (today.replace(day=1), today)]
     try:
-        raw = fetch_thuhoi_raw([(a.strftime("%d/%m/%Y"), b.strftime("%d/%m/%Y")) for a, b in spans])
+        # moi thang mo trang rieng: xem lan 2 tren cung trang hay tra bang trong hoac giu bang cua lan truoc
+        raw = [fetch_thuhoi_raw([(a.strftime("%d/%m/%Y"), b.strftime("%d/%m/%Y"))])[0] for a, b in spans]
         months = []
         for (a, b), rows in zip(spans, raw):
             accs, partner = parse_thuhoi(rows)
@@ -787,6 +788,8 @@ def get_thuhoi():
             if not partner and (b.day > 3 or b < today):
                 raise RuntimeError(f"báo cáo thu hồi tháng {a:%m/%Y} trả về bảng trống")
             months.append({"label": a.strftime("%m/%Y"), "range": f"{a:%d/%m/%Y} – {b:%d/%m/%Y}", "accs": accs, "partner": partner})
+        if months[0]["partner"] and months[0]["partner"] == months[1]["partner"]:
+            raise RuntimeError("báo cáo thu hồi hai tháng trả về cùng một bảng")
         cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
         tmp = TH_CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
