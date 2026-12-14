@@ -783,6 +783,9 @@ def get_thuhoi():
         months = []
         for (a, b), rows in zip(spans, raw):
             accs, partner = parse_thuhoi(rows)
+            # bang trong chi hop le o vai ngay dau thang; con lai la bao cao chua tai xong
+            if not partner and (b.day > 3 or b < today):
+                raise RuntimeError(f"báo cáo thu hồi tháng {a:%m/%Y} trả về bảng trống")
             months.append({"label": a.strftime("%m/%Y"), "range": f"{a:%d/%m/%Y} – {b:%d/%m/%Y}", "accs": accs, "partner": partner})
         cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
         tmp = TH_CACHE + ".tmp"
