@@ -200,6 +200,9 @@ renderTon();
   const M = D.thuhoi_meta;
   if (!M) { $("#p-th").innerHTML = `<div class="muted">Chưa có số liệu thu hồi: mở và đăng nhập fox-erp.fpt.net trong Chrome bot.</div>`; return; }
   const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
+  const diff = x => { if (x.da == null || x.cung_ky == null) return `<td class="n">-</td>`;
+    const d = x.da - x.cung_ky, sg = d > 0 ? "+" : d < 0 ? "−" : "", pp = x.giao ? (100 * Math.abs(d) / x.giao).toFixed(1).replace(".", ",") : "0";
+    return `<td class="n ${d > 0 ? "ok" : d < 0 ? "bad" : ""}">${d > 0 ? "▲" : d < 0 ? "▼" : ""} ${sg}${Math.abs(d)} <span class="muted">(${sg}${pp} điểm %)</span></td>`; };
   const cells = x => x ? `<td class="n"><b>${x.tong}</b></td><td class="n ok">${x.da} <span class="muted">(${pc(x.da, x.tong)})</span></td>
     <td class="n">${x.chua} <span class="muted">(${pc(x.chua, x.tong)})</span></td><td class="n bad">${x.ktc} <span class="muted">(${pc(x.ktc, x.tong)})</span></td>`
     : `<td class="n" colspan="4">-</td>`;
@@ -222,20 +225,23 @@ renderTon();
   const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
   const cur = M.prev_month % 12 + 1, prev = M.prev_month, ins = !!M.inside, hasDa = P.some(p => p.bill && p.bill.da != null);
   const num = (n, t, cls) => `<td class="n ${cls || ""}">${n == null ? "-" : n + ` <span class="muted">(${pc(n, t)})</span>`}</td>`;
+  const diff = x => { if (x.da == null || x.cung_ky == null) return `<td class="n">-</td>`;
+    const d = x.da - x.cung_ky, sg = d > 0 ? "+" : d < 0 ? "−" : "", pp = x.giao ? (100 * Math.abs(d) / x.giao).toFixed(1).replace(".", ",") : "0";
+    return `<td class="n ${d > 0 ? "ok" : d < 0 ? "bad" : ""}">${d > 0 ? "▲" : d < 0 ? "▼" : ""} ${sg}${Math.abs(d)} <span class="muted">(${sg}${pp} điểm %)</span></td>`; };
   const cells = x => `<td class="n"><b>${x.giao}</b></td>${num(x.da, x.giao, "ok")}${num(ins ? x.ton : x.da == null ? null : x.giao - x.da, x.giao, "bad")}
-    ${ins ? `<td class="n">${x.kbill}</td>` : ""}${num(x.cung_ky, x.giao)}${num(x.ca_thang, x.giao, ins ? "ok" : "")}${ins ? num(x.ton_truoc, x.giao, "bad") : ""}`;
+    ${ins ? `<td class="n">${x.kbill}</td>` : ""}${num(x.cung_ky, x.giao)}${diff(x)}${num(x.ca_thang, x.giao, ins ? "ok" : "")}${ins ? num(x.ton_truoc, x.giao, "bad") : ""}`;
   const keys = ["giao", "da", "ton", "kbill", "cung_ky", "ca_thang", "ton_truoc"];
   const list = P.filter(p => p.bill).sort((a,b) => b.bill.giao - a.bill.giao);
   const sum = list.reduce((s, p) => { keys.forEach(k => { if (p.bill[k] != null) s[k] = (s[k] || 0) + p.bill[k]; }); return s; }, Object.fromEntries(keys.map(k => [k, null])));
   $("#p-bill").innerHTML = `${hasDa ? "" : `<div class="warn">Chưa tra được tình trạng thanh toán trên Inside và file chưa điền cột "Tình trạng" nên chưa có số bill đã thu / còn tồn tháng ${cur}.</div>`}
     <div style="overflow-x:auto"><table><thead><tr><th>KTV (cột Phân công)</th><th class="n">Bill giao T${cur}</th><th class="n">Đã thu T${cur}</th><th class="n">Còn tồn T${cur}</th>
-    ${ins ? `<th class="n">Chưa có hóa đơn T${cur}</th><th class="n">Đã thu cùng kỳ T${prev} (đến ngày ${M.day}/${prev})</th><th class="n">Đã thu T${prev} (đến nay)</th><th class="n">Còn tồn T${prev}</th>`
-          : `<th class="n">Đã TT cùng kỳ T${prev}</th><th class="n">Đã TT cả T${prev}</th>`}</tr></thead><tbody>${
+    ${ins ? `<th class="n">Chưa có hóa đơn T${cur}</th><th class="n">Đã thu cùng kỳ T${prev} (đến ngày ${M.day}/${prev})</th><th class="n">Tăng/giảm so với cùng kỳ T${prev}</th><th class="n">Đã thu T${prev} (đến nay)</th><th class="n">Còn tồn T${prev}</th>`
+          : `<th class="n">Đã TT cùng kỳ T${prev}</th><th class="n">Tăng/giảm so với cùng kỳ T${prev}</th><th class="n">Đã TT cả T${prev}</th>`}</tr></thead><tbody>${
     list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${cells(p.bill)}</tr>`).join("")
     }<tr><td><b>Cộng ${list.length} KTV</b></td>${cells(sum)}</tr></tbody></table></div>
     <p class="muted">Danh sách hợp đồng và người thu: file ${esc(M.file)} do ${esc(M.sender)} gửi trên Zalo (${esc(M.sent)}), bot tải lúc ${esc(M.date)}. File có ${M.total} hợp đồng${M.others ? `, trong đó ${M.others} hợp đồng phân công cho người ngoài danh sách KTV` : ""}.
     ${ins ? `Tình trạng thanh toán: inside.fpt.net → Liệt kê cước của từng hợp đồng, tra lúc ${esc(M.inside)} (mỗi ngày 1 lần từ ${D.daily_hour}h)${M.inside_err ? `; ${M.inside_err} hợp đồng không tra được, tính vào cột "Chưa có hóa đơn"` : ""}.
-      Bill T${cur} = hóa đơn cước kỳ tháng ${prev}, bill T${prev} = hóa đơn cước kỳ tháng ${(prev + 10) % 12 + 1}. Đã thu = mọi hóa đơn của kỳ đã thanh toán đủ; còn tồn = còn hóa đơn chưa thanh toán đủ. Số tháng ${prev} tính trên chính các hợp đồng giao tháng ${cur}; phần còn lại là hợp đồng không có hóa đơn kỳ đó.`
+      Bill T${cur} = hóa đơn cước kỳ tháng ${prev}, bill T${prev} = hóa đơn cước kỳ tháng ${(prev + 10) % 12 + 1}. Đã thu = mọi hóa đơn của kỳ đã thanh toán đủ; còn tồn = còn hóa đơn chưa thanh toán đủ. Tăng/giảm = đã thu T${cur} trừ đã thu cùng kỳ T${prev}, điểm % tính trên số bill giao. Số tháng ${prev} tính trên chính các hợp đồng giao tháng ${cur}; phần còn lại là hợp đồng không có hóa đơn kỳ đó.`
           : `Đã thu T${cur} = dòng có điền cột "Tình trạng"; đã TT T${prev} tính theo cột "Ngày TT T${prev}" của chính các hợp đồng này.`}</p>`;
 })();
 
