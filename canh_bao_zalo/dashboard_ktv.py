@@ -807,9 +807,10 @@ BILL_CACHE = os.path.join(BASE, "bill_cache.json")
 BILL_FILE = os.path.join(BASE, "thu_bill.xlsx")
 
 
-def fetch_bill_raw(sender):
+def fetch_bill_raw(sender, known=None):
     """Tai file Excel thu bill moi nhat ma `sender` gui tren Zalo (o tim kiem > tab File) ve BILL_FILE.
-    Tra ve (ten file, ngay gui theo Zalo, cac dong cua sheet dau)."""
+    Tra ve (ten file, ngay gui theo Zalo, cac dong cua sheet dau); None neu file thu bill moi nhat van la `known` = (ten file, ngay gui).
+    File khac mau (vd danh sach ton chua care) thi bo qua, xet file cu hon."""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         ctx = p.chromium.connect_over_cdp(CDP_URL).contexts[0]
@@ -828,7 +829,12 @@ def fetch_bill_raw(sender):
             for i in range(items.count()):  # Zalo xep file moi nhat len dau
                 it = items.nth(i)
                 info = [t.strip() for t in it.inner_text().split("\n") if t.strip()]
+                # file dang dung van la file thu bill moi nhat: khoi tai lai
+                if known and info and info[-1] == known[1] and known[0].endswith(info[0].lstrip(". ")):
+                    return None
+                it.scroll_into_view_if_needed()
                 it.hover()
+                pg.wait_for_timeout(500)
                 with pg.expect_download(timeout=30000) as d:
                     it.locator("[icon='icon-solid-download']").first.click()
                 d.value.save_as(BILL_FILE)
@@ -860,7 +866,15 @@ def get_bill(sender):
     if cache.get("day") == str(today) or (cache and now.hour < DAILY_HOUR):
         return cache, None
     try:
-        name, sent, rows = fetch_bill_raw(sender)
+        got = fetch_bill_raw(sender, (cache["file"], cache["sent"]) if cache.get("file") else None)
+        if got is None:
+            cache["day"] = str(today) if now.hour >= DAILY_HOUR else ""
+            cache["checked_at"] = now.strftime("%d/%m/%Y %H:%M")
+            with open(BILL_CACHE + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(cache, f, ensure_ascii=False)
+            os.replace(BILL_CACHE + ".tmp", BILL_CACHE)
+            return cache, None
+        name, sent, rows = got
         # Zalo ghi "Hom nay" / "Hom qua" cho file moi: doi sang ngay cu the de con dung khi dung lai cache
         sent = {"Hôm nay": today, "Hôm qua": today - datetime.timedelta(days=1)}.get(unicodedata.normalize("NFC", sent), sent)
         sent = sent.strftime("%d/%m/%Y") if isinstance(sent, datetime.date) else sent
