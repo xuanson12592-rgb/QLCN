@@ -809,8 +809,12 @@ BILL_FILE = os.path.join(BASE, "thu_bill.xlsx")
 
 def fetch_bill_raw(sender, known=None):
     """Tai file Excel thu bill moi nhat ma `sender` gui tren Zalo (o tim kiem > tab File) ve BILL_FILE.
-    Tra ve (ten file, ngay gui theo Zalo, cac dong cua sheet dau); None neu file thu bill moi nhat van la `known` = (ten file, ngay gui).
-    File khac mau (vd danh sach ton chua care) thi bo qua, xet file cu hon."""
+    Tra ve (main, extra): main = (ten file, ngay gui theo Zalo, cac dong cua sheet dau), None neu file thu bill moi nhat van la
+    `known` = (ten file, ngay gui); extra = (ten cac file, [[tai khoan, ngay TT thang truoc, hop dong], ...]) lay tu cac file ton
+    (cot "So HD" + "Phan Cong") gui sau file thu bill. File khac nua thi bo qua."""
+    def key(k):
+        return unicodedata.normalize("NFC", str(k)).strip().lower()
+    ex_files, ex_rows = [], []
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         ctx = p.chromium.connect_over_cdp(CDP_URL).contexts[0]
@@ -831,7 +835,7 @@ def fetch_bill_raw(sender, known=None):
                 info = [t.strip() for t in it.inner_text().split("\n") if t.strip()]
                 # file dang dung van la file thu bill moi nhat: khoi tai lai
                 if known and info and info[-1] == known[1] and known[0].endswith(info[0].lstrip(". ")):
-                    return None
+                    return None, (ex_files, ex_rows)
                 it.scroll_into_view_if_needed()
                 it.hover()
                 pg.wait_for_timeout(500)
@@ -840,7 +844,15 @@ def fetch_bill_raw(sender, known=None):
                 d.value.save_as(BILL_FILE)
                 rows = next(iter(read_sheets(BILL_FILE).values()), [])
                 if rows and "Phân công" in rows[0] and any(re.match(r"Ngày TT T\d+", k) for k in rows[0]):
-                    return d.value.suggested_filename, info[-1] if info else "", rows
+                    return (d.value.suggested_filename, info[-1] if info else "", rows), (ex_files, ex_rows)
+                cols = {key(k): k for k in rows[0]} if rows else {}
+                if "số hđ" in cols and "phân công" in cols:
+                    hist = next((k for c, k in cols.items() if re.match(r"history t\d+", c)), None)
+                    ex_files.append(d.value.suggested_filename)
+                    for r in rows:
+                        day = r.get(hist) if hist else 0
+                        ex_rows.append([str(r.get(cols["phân công"]) or "").strip().upper().split(".")[-1],
+                                        int(day) if isinstance(day, (int, float)) else 0, str(r.get(cols["số hđ"]) or "").strip().upper()])
             raise RuntimeError(f"không thấy file thu bill của {sender} trên Zalo")
         finally:
             try:  # dong o tim kiem de bot canh bao dung lai trang Zalo nhu cu
@@ -851,7 +863,8 @@ def fetch_bill_raw(sender, known=None):
 
 def get_bill(sender):
     """(cache, warn): danh sach bill giao trong thang tu file Excel tren Zalo; moi ngay tai 1 lan tu DAILY_HOUR gio.
-    cache["rows"] = [[tai khoan duoc phan cong, ngay thanh toan thang truoc, tinh trang, so hop dong], ...]."""
+    cache["rows"] = [[tai khoan duoc phan cong, ngay thanh toan thang truoc, tinh trang, so hop dong], ...];
+    cache["extra"] dong cuoi la hop dong chi co trong file ton gui sau (cache["extra_files"])."""
     now = datetime.datetime.now()
     today = now.date()
     cache, warn = {}, None
@@ -866,8 +879,20 @@ def get_bill(sender):
     if cache.get("day") == str(today) or (cache and now.hour < DAILY_HOUR):
         return cache, None
     try:
-        got = fetch_bill_raw(sender, (cache["file"], cache["sent"]) if cache.get("file") else None)
+        got, (ex_files, ex_rows) = fetch_bill_raw(sender, (cache["file"], cache["sent"]) if cache.get("file") else None)
+
+        def add_extra(base):
+            have, add = {r[3] for r in base}, []
+            for acc, day, contract in ex_rows:
+                if contract and acc and contract not in have:
+                    have.add(contract)
+                    add.append([acc, day, "", contract])
+            return base + add, len(add)
+
         if got is None:
+            base = cache["rows"][:len(cache["rows"]) - cache.get("extra", 0)]
+            cache["rows"], cache["extra"] = add_extra(base)
+            cache["extra_files"] = ex_files
             cache["day"] = str(today) if now.hour >= DAILY_HOUR else ""
             cache["checked_at"] = now.strftime("%d/%m/%Y %H:%M")
             with open(BILL_CACHE + ".tmp", "w", encoding="utf-8") as f:
@@ -887,8 +912,9 @@ def get_bill(sender):
             out.append([str(r.get("Phân công") or "").strip().upper().split(".")[-1],
                         int(day) if isinstance(day, (int, float)) else 0, str(r.get("Tình trạng") or "").strip(),
                         str(r.get("Hợp đồng") or "").strip().upper()])
+        out, n_extra = add_extra(out)
         cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "file": name, "sent": sent,
-                 "sender": sender, "prev_month": int(re.search(r"\d+", col).group()), "rows": out}
+                 "sender": sender, "prev_month": int(re.search(r"\d+", col).group()), "rows": out, "extra": n_extra, "extra_files": ex_files}
         tmp = BILL_CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False)
@@ -1298,7 +1324,7 @@ def build_data():
         "pbi_at": (pbi or {}).get("fetched_at"),
         "bill_meta": {"date": bill["fetched_at"], "file": bill["file"], "sent": bill["sent"], "sender": bill["sender"], "prev_month": bill["prev_month"],
                       "inside": btt.get("fetched_at"), "inside_err": btt.get("errors", 0), "day": bill_ref.day,
-                      "total": len(bill["rows"]), "others": sum(v["giao"] for a, v in bill_by_acc.items()
+                      "total": len(bill["rows"]), "extra": bill.get("extra", 0), "extra_files": bill.get("extra_files", []), "others": sum(v["giao"] for a, v in bill_by_acc.items()
                                                                if a not in {(p["acc"] or "").upper().split(".")[-1] for p in people})} if bill else None,
         "thuhoi_meta": {"date": th["fetched_at"], "months": [{"label": m["label"], "range": m["range"], "partner": m["partner"]} for m in th["months"]]} if th else None, "kpi_defs": [[n, op, t, k] for n, _, op, t, k in KPI_DEFS],
     }
