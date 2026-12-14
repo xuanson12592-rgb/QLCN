@@ -200,22 +200,23 @@ renderTon();
   const M = D.thuhoi_meta;
   if (!M) { $("#p-th").innerHTML = `<div class="muted">Chưa có số liệu thu hồi: mở và đăng nhập fox-erp.fpt.net trong Chrome bot.</div>`; return; }
   const pc = (n, t) => t ? (100 * n / t).toFixed(1).replace(".", ",") + "%" : "-";
-  const diff = x => { if (x.da == null || x.cung_ky == null) return `<td class="n">-</td>`;
-    const d = x.da - x.cung_ky, sg = d > 0 ? "+" : d < 0 ? "−" : "", pp = x.giao ? (100 * Math.abs(d) / x.giao).toFixed(1).replace(".", ",") : "0";
-    return `<td class="n ${d > 0 ? "ok" : d < 0 ? "bad" : ""}">${d > 0 ? "▲" : d < 0 ? "▼" : ""} ${sg}${Math.abs(d)} <span class="muted">(${sg}${pp} điểm %)</span></td>`; };
+  // Chenh lech ti le da thu hoi thang cuoi so voi thang truoc (diem %)
+  const diff = (a, b) => { if (!a || !b || !a.tong || !b.tong) return `<td class="n">-</td>`;
+    const d = 100 * b.da / b.tong - 100 * a.da / a.tong, r = Math.abs(d).toFixed(1).replace(".", ","), up = d >= 0.05, dn = d <= -0.05;
+    return `<td class="n ${up ? "ok" : dn ? "bad" : ""}">${up ? "▲ +" : dn ? "▼ −" : ""}${r} <span class="muted">điểm %</span></td>`; };
   const cells = x => x ? `<td class="n"><b>${x.tong}</b></td><td class="n ok">${x.da} <span class="muted">(${pc(x.da, x.tong)})</span></td>
     <td class="n">${x.chua} <span class="muted">(${pc(x.chua, x.tong)})</span></td><td class="n bad">${x.ktc} <span class="muted">(${pc(x.ktc, x.tong)})</span></td>`
     : `<td class="n" colspan="4">-</td>`;
   const sum = i => P.reduce((s, p) => { const x = p.thuhoi[i]; if (x) ["tong","da","chua","ktc"].forEach(k => s[k] += x[k]); return s; }, {tong:0, da:0, chua:0, ktc:0});
-  const last = M.months.length - 1;
+  const last = M.months.length - 1, cmp = last > 0;
   const list = [...P].sort((a,b) => ((b.thuhoi[last] || {}).tong || 0) - ((a.thuhoi[last] || {}).tong || 0));
   $("#p-th").innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th rowspan="2">KTV</th>${
-    M.months.map(m => `<th class="n" colspan="4">Tháng ${esc(m.label)} (${esc(m.range)})</th>`).join("")}</tr><tr>${
+    M.months.map(m => `<th class="n" colspan="4">Tháng ${esc(m.label)} (${esc(m.range)})</th>`).join("")}${cmp ? `<th class="n" rowspan="2">Tăng/giảm tỉ lệ đã thu hồi so với tháng ${esc(M.months[last - 1].label)}</th>` : ""}</tr><tr>${
     M.months.map(() => `<th class="n">Tổng TB</th><th class="n">Đã thu hồi</th><th class="n">Chưa thu hồi</th><th class="n">TH không thành công</th>`).join("")}</tr></thead><tbody>${
-    list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${M.months.map((m, i) => cells(p.thuhoi[i])).join("")}</tr>`).join("")
-    }<tr><td><b>Cộng ${P.length} KTV</b></td>${M.months.map((m, i) => cells(sum(i))).join("")}</tr>
-    <tr><td><b>Toàn đối tác</b></td>${M.months.map(m => cells(m.partner)).join("")}</tr></tbody></table></div>
-    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ ${D.daily_hour}h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, tất cả lý do thu hồi. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho.</p>`;
+    list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${M.months.map((m, i) => cells(p.thuhoi[i])).join("")}${cmp ? diff(p.thuhoi[last - 1], p.thuhoi[last]) : ""}</tr>`).join("")
+    }<tr><td><b>Cộng ${P.length} KTV</b></td>${M.months.map((m, i) => cells(sum(i))).join("")}${cmp ? diff(sum(last - 1), sum(last)) : ""}</tr>
+    <tr><td><b>Toàn đối tác</b></td>${M.months.map(m => cells(m.partner)).join("")}${cmp ? diff(M.months[last - 1].partner, M.months[last].partner) : ""}</tr></tbody></table></div>
+    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ ${D.daily_hour}h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, tất cả lý do thu hồi. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho. Tăng/giảm = tỉ lệ đã thu hồi tháng sau trừ tháng trước; tháng hiện tại chưa hết nên phiếu mới tạo còn thời gian thu.</p>`;
 })();
 
 // ---- Thu bill ----
