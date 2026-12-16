@@ -635,6 +635,7 @@ TH_CACHE = os.path.join(BASE, "thuhoi_cache.json")
 TH_URL = "https://fox-erp.fpt.net/resource/recall/general-report"
 TH_APP = "https://fox-erp.fpt.net/app/supply-chain"
 TH_FILTER = [("Vùng", "06.Khánh Hòa"), ("Tỉnh", "Khánh Hòa"), ("Đối tác", "Phuong Nam KHA-01"), ("Quản lý KPI", "Có")]
+TH_LY_DO = ["Bùng cước", "Thanh lý hợp đồng tại quầy", "Thanh lý hợp đồng tại nhà"]
 TH_TABLE = """() => [...document.querySelectorAll('table')].filter(t => t.getBoundingClientRect().width > 0)
     .flatMap(t => [...t.rows].map(r => [...r.cells].map(c => c.innerText.trim().replace(/\\s+/g, ' '))))"""
 
@@ -649,23 +650,34 @@ def fetch_thuhoi_raw(ranges):
         try:
             # mo thang TH_URL thi bi day ve trang chu: phai vao ung dung roi doi khung noi dung sang bao cao
             pg.goto(TH_APP, wait_until="domcontentloaded", timeout=60000)
-            fr = None
-            for _ in range(30):
-                pg.wait_for_timeout(1000)
-                fr = next((x for x in pg.frames if "fox-erp.fpt.net/resource/" in x.url), None)
-                if fr:
-                    break
-            if fr is None:
+            menu = pg.get_by_text("Quản lý vật tư thu hồi", exact=True).first
+            try:
+                menu.wait_for(state="visible", timeout=60000)
+            except Exception:
                 raise RuntimeError("chưa đăng nhập fox-erp.fpt.net trong Chrome bot")
-            fr.goto(TH_URL, wait_until="domcontentloaded", timeout=60000)
 
             def field(label):
                 return fr.locator(".rz-form-field", has=fr.locator("label", has_text=label)).first
 
+            # Moi muc menu mo trong 1 iframe rieng (cac iframe khac bi an): bam menu roi lay iframe cua bao cao
+            fr = None
             try:
-                field("Vùng").wait_for(state="visible", timeout=30000)
+                menu.click()
+                pg.wait_for_timeout(2000)
+                pg.get_by_text("Báo cáo chung", exact=True).first.click()
+                ifr = pg.locator('iframe[src*="recall/general-report"]').first
+                ifr.wait_for(state="attached", timeout=30000)
+                fr = ifr.element_handle().content_frame()
+                field("Vùng").wait_for(state="visible", timeout=60000)
             except Exception:
-                raise RuntimeError("không mở được báo cáo thu hồi trên fox-erp.fpt.net")
+                fr = next((x for x in pg.frames if "fox-erp.fpt.net/resource/" in x.url), None)
+                if fr is None:
+                    raise RuntimeError("không mở được báo cáo thu hồi trên fox-erp.fpt.net")
+                fr.goto(TH_URL, wait_until="domcontentloaded", timeout=60000)
+                try:
+                    field("Vùng").wait_for(state="visible", timeout=30000)
+                except Exception:
+                    raise RuntimeError("không mở được báo cáo thu hồi trên fox-erp.fpt.net")
             pg.wait_for_timeout(3000)
 
             def is_open(pid):
@@ -698,12 +710,30 @@ def fetch_thuhoi_raw(ranges):
                     pg.wait_for_timeout(500)
                 raise RuntimeError(f"không chọn được {label} = {text} (đang là '{got}')")
 
+            def pick_many(label, texts):
+                d = field(label).locator(".rz-dropdown").first
+                pid = d.get_attribute("id")
+                toggle(d, pid, True)
+                pop = fr.locator("#popup-" + pid)
+                state = """e => [...e.querySelectorAll('li')].map(l => [l.innerText.normalize('NFC').trim(),
+                    !!l.querySelector('.rz-chkbox-box.rz-state-active, .rz-state-active, [aria-checked=true]')])"""
+                for i, (name, on) in enumerate(pop.evaluate(state)):
+                    if (name in texts) != on:
+                        pop.locator("li").nth(i).click()
+                        pg.wait_for_timeout(800)
+                got = sorted(n for n, on in pop.evaluate(state) if on)
+                if is_open(pid):
+                    toggle(d, pid, False)
+                if got != sorted(texts):
+                    raise RuntimeError(f"không chọn được {label} = {', '.join(texts)} (đang là '{', '.join(got)}')")
+
             def tab(name):
                 fr.locator(".rz-tabview-nav li").filter(has_text=name).first.click()
                 pg.wait_for_timeout(3000)
 
             for label, text in TH_FILTER:
                 pick(label, text)
+            pick_many("Lý do thu hồi", TH_LY_DO)
             out = []
             for d1, d2 in ranges:
                 for label, val in (("Từ ngày", d1), ("Đến ngày", d2)):
@@ -774,6 +804,8 @@ def get_thuhoi():
                 cache = json.load(f)
         except Exception:
             cache = {}
+    if cache.get("ly_do") != TH_LY_DO:
+        cache = {}
     if cache.get("day") == str(today) or (cache and now.hour < DAILY_HOUR):
         return cache, None
     prev_end = today.replace(day=1) - datetime.timedelta(days=1)
@@ -790,7 +822,7 @@ def get_thuhoi():
             months.append({"label": a.strftime("%m/%Y"), "range": f"{a:%d/%m/%Y} – {b:%d/%m/%Y}", "accs": accs, "partner": partner})
         if months[0]["partner"] and months[0]["partner"] == months[1]["partner"]:
             raise RuntimeError("báo cáo thu hồi hai tháng trả về cùng một bảng")
-        cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months}
+        cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months, "ly_do": TH_LY_DO}
         tmp = TH_CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False)
