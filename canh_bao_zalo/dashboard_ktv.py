@@ -636,11 +636,14 @@ TH_URL = "https://fox-erp.fpt.net/resource/recall/general-report"
 TH_APP = "https://fox-erp.fpt.net/app/supply-chain"
 TH_FILTER = [("Vùng", "06.Khánh Hòa"), ("Tỉnh", "Khánh Hòa"), ("Đối tác", "Phuong Nam KHA-01"), ("Quản lý KPI", "Có")]
 TH_LY_DO = ["Bùng cước", "Thanh lý hợp đồng tại quầy", "Thanh lý hợp đồng tại nhà"]
+# Chi tinh thiet bi co MAC (modem, box, camera). Modem quang khong thuoc chung loai nao trong o loc nen khong loc thang duoc:
+# lay tong roi tru bang cua cac chung loai khong co MAC (bo thiet bi ten co "modem", vd "Modem khac" trong nhom Khac).
+TH_KHONG_MAC = ["Converter", "Nguồn", "Khác"]
 TH_TABLE = """() => [...document.querySelectorAll('table')].filter(t => t.getBoundingClientRect().width > 0)
     .flatMap(t => [...t.rows].map(r => [...r.cells].map(c => c.innerText.trim().replace(/\\s+/g, ' '))))"""
 
 
-def fetch_thuhoi_raw(ranges):
+def fetch_thuhoi_raw(ranges, chung_loai=None):
     """[[dong bang], ...] cho tung khoang (tu, den): fox-erp.fpt.net > Quan ly vat tu thu hoi > Bao cao chung > tab TIN/PNC.
     Trang la Blazor Server (khong co API) nen phai thao tac tren giao dien."""
     from playwright.sync_api import sync_playwright
@@ -710,18 +713,19 @@ def fetch_thuhoi_raw(ranges):
                     pg.wait_for_timeout(500)
                 raise RuntimeError(f"không chọn được {label} = {text} (đang là '{got}')")
 
+            state_js = """e => [...e.querySelectorAll('li')].map(l => [l.innerText.normalize('NFC').trim(),
+                !!l.querySelector('.rz-chkbox-box.rz-state-active, .rz-state-active, [aria-checked=true]')])"""
+
             def pick_many(label, texts):
                 d = field(label).locator(".rz-dropdown").first
                 pid = d.get_attribute("id")
                 toggle(d, pid, True)
                 pop = fr.locator("#popup-" + pid)
-                state = """e => [...e.querySelectorAll('li')].map(l => [l.innerText.normalize('NFC').trim(),
-                    !!l.querySelector('.rz-chkbox-box.rz-state-active, .rz-state-active, [aria-checked=true]')])"""
-                for i, (name, on) in enumerate(pop.evaluate(state)):
+                for i, (name, on) in enumerate(pop.evaluate(state_js)):
                     if (name in texts) != on:
                         pop.locator("li").nth(i).click()
                         pg.wait_for_timeout(800)
-                got = sorted(n for n, on in pop.evaluate(state) if on)
+                got = sorted(n for n, on in pop.evaluate(state_js) if on)
                 if is_open(pid):
                     toggle(d, pid, False)
                 if got != sorted(texts):
@@ -734,6 +738,28 @@ def fetch_thuhoi_raw(ranges):
             for label, text in TH_FILTER:
                 pick(label, text)
             pick_many("Lý do thu hồi", TH_LY_DO)
+            if chung_loai:
+                pick_many("Chủng loại", chung_loai)
+                # bao cao TIN/PNC bo qua o Chung loai, chi loc theo o Thiet bi thu hoi (danh sach da thu theo chung loai)
+                d = field("Thiết bị thu hồi").locator(".rz-dropdown").first
+                pid = d.get_attribute("id")
+                toggle(d, pid, True)
+                pop = fr.locator("#popup-" + pid)
+                pop.locator(".rz-multiselect-header .rz-chkbox-box").first.click()
+                pg.wait_for_timeout(1500)
+                q = pop.locator("input:not([type=checkbox])").first
+                q.fill("modem")
+                pg.wait_for_timeout(1500)
+                for i, (name, on) in enumerate(pop.evaluate(state_js)):
+                    if on and "modem" in name.lower():
+                        pop.locator("li").nth(i).click()
+                        pg.wait_for_timeout(800)
+                q.fill("")
+                pg.wait_for_timeout(1500)
+                if is_open(pid):
+                    toggle(d, pid, False)
+                if not d.inner_text().replace("Thiết bị thu hồi", "").strip():
+                    raise RuntimeError("không chọn được Thiết bị thu hồi")
             out = []
             for d1, d2 in ranges:
                 for label, val in (("Từ ngày", d1), ("Đến ngày", d2)):
@@ -793,6 +819,29 @@ def parse_thuhoi(rows):
     return accs, partner
 
 
+def fetch_retry(rng, chung_loai=None, tries=3):
+    """fetch_thuhoi_raw 1 khoang, thu lai khi trang fox-erp thao tac loi (o loc doi luc khong mo/dong duoc)."""
+    for i in range(tries):
+        try:
+            return fetch_thuhoi_raw(rng, chung_loai)[0]
+        except Exception as e:
+            if i == tries - 1 or "chưa đăng nhập" in str(e):
+                raise
+            log(f"thu hoi: lan {i + 1} loi ({str(e).splitlines()[0][:100]}), thu lai")
+
+
+def tru_thuhoi(accs, partner, accs2, partner2):
+    """So thu hoi (accs, partner) tru di bang thiet bi khong co MAC (accs2, partner2)."""
+    def tru(x, y):
+        d = {k: x[k] - (y or {}).get(k, 0) for k in x}
+        if min(d.values()) < 0:
+            raise RuntimeError("bảng thiết bị không có MAC lớn hơn bảng tổng")
+        return d
+    if set(accs2) - set(accs) or (partner2 and not partner):
+        raise RuntimeError("bảng thiết bị không có MAC có nhân viên không có trong bảng tổng")
+    return {k: tru(v, accs2.get(k)) for k, v in accs.items()}, (tru(partner, partner2) if partner else None)
+
+
 def get_thuhoi():
     """(cache, warn): so thu hoi thiet bi thang truoc va thang nay theo account; moi ngay lay 1 lan tu DAILY_HOUR gio."""
     now = datetime.datetime.now()
@@ -804,7 +853,7 @@ def get_thuhoi():
                 cache = json.load(f)
         except Exception:
             cache = {}
-    if cache.get("ly_do") != TH_LY_DO:
+    if cache.get("ly_do") != TH_LY_DO or cache.get("tru_chung_loai") != TH_KHONG_MAC:
         cache = {}
     if cache.get("day") == str(today) or (cache and now.hour < DAILY_HOUR):
         return cache, None
@@ -812,17 +861,18 @@ def get_thuhoi():
     spans = [(prev_end.replace(day=1), prev_end), (today.replace(day=1), today)]
     try:
         # moi thang mo trang rieng: xem lan 2 tren cung trang hay tra bang trong hoac giu bang cua lan truoc
-        raw = [fetch_thuhoi_raw([(a.strftime("%d/%m/%Y"), b.strftime("%d/%m/%Y"))])[0] for a, b in spans]
         months = []
-        for (a, b), rows in zip(spans, raw):
-            accs, partner = parse_thuhoi(rows)
+        for a, b in spans:
+            rng = [(a.strftime("%d/%m/%Y"), b.strftime("%d/%m/%Y"))]
+            accs, partner = parse_thuhoi(fetch_retry(rng))
+            accs, partner = tru_thuhoi(accs, partner, *parse_thuhoi(fetch_retry(rng, TH_KHONG_MAC)))
             # bang trong chi hop le o vai ngay dau thang; con lai la bao cao chua tai xong
             if not partner and (b.day > 3 or b < today):
                 raise RuntimeError(f"báo cáo thu hồi tháng {a:%m/%Y} trả về bảng trống")
             months.append({"label": a.strftime("%m/%Y"), "range": f"{a:%d/%m/%Y} – {b:%d/%m/%Y}", "accs": accs, "partner": partner})
         if months[0]["partner"] and months[0]["partner"] == months[1]["partner"]:
             raise RuntimeError("báo cáo thu hồi hai tháng trả về cùng một bảng")
-        cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months, "ly_do": TH_LY_DO}
+        cache = {"day": str(today) if now.hour >= DAILY_HOUR else "", "fetched_at": now.strftime("%d/%m/%Y %H:%M"), "months": months, "ly_do": TH_LY_DO, "tru_chung_loai": TH_KHONG_MAC}
         tmp = TH_CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False)

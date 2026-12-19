@@ -216,7 +216,7 @@ renderTon();
     list.map(p => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.acc)}</span></td>${M.months.map((m, i) => cells(p.thuhoi[i])).join("")}${cmp ? diff(p.thuhoi[last - 1], p.thuhoi[last]) : ""}</tr>`).join("")
     }<tr><td><b>Cộng ${P.length} KTV</b></td>${M.months.map((m, i) => cells(sum(i))).join("")}${cmp ? diff(sum(last - 1), sum(last)) : ""}</tr>
     <tr><td><b>Toàn đối tác</b></td>${M.months.map(m => cells(m.partner)).join("")}${cmp ? diff(M.months[last - 1].partner, M.months[last].partner) : ""}</tr></tbody></table></div>
-    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ ${D.daily_hour}h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, lý do thu hồi Bùng cước, Thanh lý hợp đồng tại quầy, Thanh lý hợp đồng tại nhà. Đã thu hồi = đã TH chưa nhập kho + đã nhập kho. Tăng/giảm = tỉ lệ đã thu hồi tháng sau trừ tháng trước; tháng hiện tại chưa hết nên phiếu mới tạo còn thời gian thu.</p>`;
+    <p class="muted">Nguồn: fox-erp.fpt.net → Quản lý vật tư thu hồi → Báo cáo chung → tab TIN/PNC, lấy lúc ${esc(M.date)} (mỗi ngày 1 lần từ ${D.daily_hour}h). Bộ lọc: Vùng 06.Khánh Hòa, Đối tác Phuong Nam KHA-01, Quản lý KPI "Có", xem theo ngày tạo phiếu, lý do thu hồi Bùng cước, Thanh lý hợp đồng tại quầy, Thanh lý hợp đồng tại nhà; chỉ thiết bị có MAC (modem, box, camera): lấy tổng rồi trừ các chủng loại Converter, Nguồn, Khác (trừ "Modem khác"). Đã thu hồi = đã TH chưa nhập kho + đã nhập kho. Tăng/giảm = tỉ lệ đã thu hồi tháng sau trừ tháng trước; tháng hiện tại chưa hết nên phiếu mới tạo còn thời gian thu.</p>`;
 })();
 
 // ---- Thu bill ----
