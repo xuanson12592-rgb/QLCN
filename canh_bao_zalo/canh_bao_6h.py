@@ -174,6 +174,13 @@ def fetch_ton_baotri(ctx):
     """Lay danh sach chi tiet checklist ton bao tri tu inside.fpt.net > Thong tin chung > Bao tri."""
     left = next((f for pg in ctx.pages for f in pg.frames if "left.asp" in f.url.lower()), None)
     if left is None:
+        pg = get_page(ctx, "inside.fpt.net", INSIDE_URL)
+        for _ in range(15):
+            left = next((f for f in pg.frames if "left.asp" in f.url.lower()), None)
+            if left is not None:
+                break
+            pg.wait_for_timeout(1000)
+    if left is None:
         raise RuntimeError("Chua dang nhap inside.fpt.net trong Chrome bot")
     pg = left.page
 
