@@ -397,6 +397,7 @@ def run(dry_run=False, once=False, phone=TARGET_PHONE, delay_first=False):
             log(f"Cho {INTERVAL_MINUTES} phut toi lan kiem tra tiep theo...")
             time.sleep(INTERVAL_MINUTES * 60)
         while True:
+            started = time.monotonic()
             try:
                 check_once(ctx, dry_run=dry_run, phone=phone)
             except Exception as e:
@@ -404,7 +405,8 @@ def run(dry_run=False, once=False, phone=TARGET_PHONE, delay_first=False):
                 if "has been closed" in str(e):
                     log("Chrome/tab da bi dong, thoat de khoi dong lai.")
                     return
-            time.sleep(INTERVAL_MINUTES * 60)
+            wait = max(0, INTERVAL_MINUTES * 60 - (time.monotonic() - started))
+            time.sleep(wait)
 
 
 if __name__ == "__main__":
