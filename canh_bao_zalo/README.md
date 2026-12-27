@@ -26,6 +26,15 @@ Trạng thái lưu ở `sent_state.json`.
 ## Cập nhật danh sách KTV
 Sửa `ktv.csv` (cột `ho_ten` phải trùng tên KTV trong tin FoxOne, `dien_thoai` là SĐT Zalo).
 
+## Cảnh báo checklist bảo trì sắp quá 6h (`canh_bao_6h.py`)
+
+Đọc trực tiếp danh sách tồn bảo trì từ `inside.fpt.net` → **Thông tin chung** → **BẢO TRÌ** → **TỒN GIỜ** → **DS CHECKLIST** qua Chrome bot (cổng 9333), lọc các ca có `Tồn giờ >= 4h` (tách nhóm sắp quá 6h và đã quá 6h) và gửi Zalo tới SĐT nhận cảnh báo (mặc định `0905383038`, chu kỳ `120` phút/lần). Nếu SĐT đích là chính tài khoản Zalo đang đăng nhập, bot tự gửi vào **My Documents (Cloud của tôi)**.
+
+- `chay_canh_bao_6h.bat` — chạy liên tục mỗi 120 phút, tự khởi động lại nếu lỗi.
+- `python canh_bao_6h.py --once --dry-run` — kiểm tra 1 lần và in ra màn hình, không gửi Zalo.
+- `python canh_bao_6h.py --once` — kiểm tra và gửi Zalo ngay 1 lần.
+- `python canh_bao_6h.py --excel <Bao_Cao_Chi_Tiet_Ton_Bao_Tri.xlsx>` — kiểm thử từ file Excel tải về.
+
 ## Dashboard: khóa Power BI
 
 KPI lấy từ Power BI "Sức khỏe chi nhánh". Khóa báo cáo không đưa lên GitHub: khai báo `"pbi_key": "..."` trong `kpi.json` (đã bị `.gitignore`) hoặc biến môi trường `PBI_KEY`.
