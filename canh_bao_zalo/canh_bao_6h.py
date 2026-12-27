@@ -170,11 +170,30 @@ def get_page(ctx, url_part, url):
     return pg
 
 
+_inside_page = None
+
+
+def _get_inside_page(ctx):
+    global _inside_page
+    if _inside_page in ctx.pages and "zalo.me" not in (_inside_page.url or "").lower():
+        return _inside_page
+    for pg in ctx.pages:
+        u = (pg.url or "").lower()
+        if any(k in u for k in ("inside.fpt.net", "login.microsoftonline.com", "sso.fpt")):
+            _inside_page = pg
+            return pg
+    pg = ctx.pages[0] if (ctx.pages and ctx.pages[0].url in ("about:blank", "")) else ctx.new_page()
+    _inside_page = pg
+    return pg
+
+
 def fetch_ton_baotri(ctx):
     """Lay danh sach chi tiet checklist ton bao tri tu inside.fpt.net > Thong tin chung > Bao tri."""
+    global _inside_page
     left = next((f for pg in ctx.pages for f in pg.frames if "left.asp" in f.url.lower()), None)
     if left is None:
-        pg = get_page(ctx, "inside.fpt.net", INSIDE_URL)
+        pg = _get_inside_page(ctx)
+        pg.goto(INSIDE_URL, wait_until="domcontentloaded")
         for _ in range(15):
             left = next((f for f in pg.frames if "left.asp" in f.url.lower()), None)
             if left is not None:
@@ -182,6 +201,7 @@ def fetch_ton_baotri(ctx):
             pg.wait_for_timeout(1000)
     if left is None:
         raise RuntimeError("Chua dang nhap inside.fpt.net trong Chrome bot")
+    _inside_page = left.page
     pg = left.page
 
     # Mo lai 'Thong tin chung' tu left.asp de lam moi phien partner.fpt.net
